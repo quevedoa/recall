@@ -436,7 +436,6 @@ const highlight = HighlightStyle.define([
   { tag: t.quote, color: "var(--fg3)", fontStyle: "italic" },
   { tag: t.monospace, fontFamily: "var(--mono)" },
   { tag: [t.processingInstruction, t.contentSeparator, t.meta, t.labelName], color: "var(--bg3)" },
-  { tag: t.list, color: "var(--bg3)" },
   { tag: [t.keyword, t.operator], color: "var(--red)" },
   { tag: [t.string, t.special(t.string)], color: "var(--green)" },
   { tag: [t.number, t.bool, t.atom], color: "var(--purple)" },
