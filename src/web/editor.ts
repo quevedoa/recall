@@ -110,6 +110,30 @@ const WIKI = /\[\[([^\[\]|\n]+?)(?:\|([^\[\]\n]*?))?\]\]/g;
 const CODE_NODES = new Set(["InlineCode", "FencedCode", "CodeBlock", "CodeText"]);
 const SAFE_HREF = /^(https?:|mailto:)/i;
 
+/** Turn the text of a URL node into an openable href, or null if it is not safe to open. */
+export function toHref(raw: string): string | null {
+  const url = raw.trim();
+  if (/^www\./i.test(url)) return `https://${url}`;
+  if (SAFE_HREF.test(url)) return url;
+  if (/^[^\s@:/]+@[^\s@]+\.[^\s@]+$/.test(url)) return `mailto:${url}`;
+  return null;
+}
+
+function linkMark(href: string | null) {
+  return Decoration.mark({ class: "cm-md-link", attributes: href ? { "data-href": href, title: href } : {} });
+}
+
+/** The href of the link (markdown link, <autolink> or bare URL) at a document position, if any. */
+function hrefAt(state: EditorState, pos: number): string | null {
+  for (let n: SyntaxNode | null = syntaxTree(state).resolveInner(pos, 1); n; n = n.parent) {
+    if (n.name === "URL" || n.name === "Link" || n.name === "Autolink") {
+      const url = n.name === "URL" ? n : n.getChild("URL");
+      return url ? toHref(state.sliceDoc(url.from, url.to)) : null;
+    }
+  }
+  return null;
+}
+
 function inCode(state: EditorState, pos: number): boolean {
   for (let n: SyntaxNode | null =syntaxTree(state).resolveInner(pos, 1); n; n = n.parent) if (CODE_NODES.has(n.name)) return true;
   return false;
@@ -178,15 +202,28 @@ function buildDecorations(view: EditorView): DecorationSet {
             const marks = node.node.getChildren("LinkMark");
             if (marks.length < 2 || isActive(node.from) || !sameLine(node.from, node.to)) break;
             const url = node.node.getChild("URL");
-            const href = url ? doc.sliceString(url.from, url.to) : "";
+            const href = url ? toHref(doc.sliceString(url.from, url.to)) : null;
             replace(marks[0]!.from, marks[0]!.to);
             replace(marks[1]!.from, node.to);
-            if (marks[0]!.to < marks[1]!.from) {
-              add(
-                `a${node.from}`,
-                Decoration.mark({ class: "cm-md-link", attributes: SAFE_HREF.test(href) ? { "data-href": href, title: href } : {} }).range(marks[0]!.to, marks[1]!.from),
-              );
+            if (marks[0]!.to < marks[1]!.from) add(`a${node.from}`, linkMark(href).range(marks[0]!.to, marks[1]!.from));
+            break;
+          }
+          case "Autolink": {
+            // <https://example.com>: hide the angle brackets and link the address.
+            const url = node.node.getChild("URL");
+            if (!url) break;
+            const marks = node.node.getChildren("LinkMark");
+            if (marks.length === 2) {
+              replace(marks[0]!.from, marks[0]!.to);
+              replace(marks[1]!.from, marks[1]!.to);
             }
+            add(`a${url.from}`, linkMark(toHref(doc.sliceString(url.from, url.to))).range(url.from, url.to));
+            return false;
+          }
+          case "URL": {
+            // A bare URL (GFM autolink). URLs inside [text](url) are handled by the Link case.
+            if (parent === "Link" || parent === "Image") break;
+            add(`a${node.from}`, linkMark(toHref(doc.sliceString(node.from, node.to))).range(node.from, node.to));
             break;
           }
           case "Blockquote":
@@ -284,15 +321,25 @@ function clickHandlers(opts: EditorOptions) {
         opts.onWikiLink(wiki.getAttribute("data-wiki")!);
         return true;
       }
-      const link = el.closest?.("[data-href]");
-      if (link) {
+      // Rendered links open on a plain click; on the line being edited, Ctrl/Cmd-click opens them.
+      let href = el.closest?.("[data-href]")?.getAttribute("data-href") ?? null;
+      if (!href && (e.ctrlKey || e.metaKey)) {
+        const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+        if (pos !== null) href = hrefAt(view.state, pos);
+      }
+      if (href) {
         e.preventDefault();
-        window.open(link.getAttribute("data-href")!, "_blank", "noopener");
+        openExternal(href);
         return true;
       }
       return false;
     },
   });
+}
+
+/** Open a URL outside the app: in a new tab, or the system's default browser when Recall runs as an installed app. */
+export function openExternal(href: string) {
+  window.open(href, "_blank", "noopener,noreferrer");
 }
 
 /* ───────── look ───────── */

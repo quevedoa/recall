@@ -1,5 +1,5 @@
 import { api, ApiError, type KeywordHit, type Note, type QuickNote, type Status } from "./api";
-import { createEditor, type Editor, type LinkSuggestion } from "./editor";
+import { createEditor, openExternal, type Editor, type LinkSuggestion } from "./editor";
 import { renderMarkdown } from "../shared/markdown";
 import { fuzzyFilter } from "../shared/fuzzy";
 import { findFolderByPath, folderChain, folderPath, linkTextFor, notePath, resolveLink, splitNotePath, type Tree, type TreeFolder } from "../shared/paths";
@@ -1285,10 +1285,20 @@ function setupSearch() {
 
 function setupWikiLinks() {
   document.addEventListener("click", (e) => {
-    const a = (e.target as Element).closest?.('a[href^="#wiki/"]');
-    if (!a) return;
-    e.preventDefault();
-    openWikiLink(decodeURIComponent(a.getAttribute("href")!.slice("#wiki/".length)));
+    if (e.defaultPrevented || e.button !== 0) return;
+    const wiki = (e.target as Element).closest?.('a[href^="#wiki/"]');
+    if (wiki) {
+      e.preventDefault();
+      openWikiLink(decodeURIComponent(wiki.getAttribute("href")!.slice("#wiki/".length)));
+      return;
+    }
+    // External links in rendered markdown (inbox, Ask answers) open outside the app instead of replacing it.
+    const ext = (e.target as Element).closest?.("a[href]");
+    const href = ext?.getAttribute("href") ?? "";
+    if (/^(https?:|mailto:)/i.test(href)) {
+      e.preventDefault();
+      openExternal(href);
+    }
   });
 }
 
