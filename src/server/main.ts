@@ -1,0 +1,37 @@
+import { serve } from "@hono/node-server";
+import { serveStatic } from "@hono/node-server/serve-static";
+import { createApp } from "./app";
+import { loadConfig } from "./config";
+import { createContext } from "./context";
+import { createEmbedder, createLanguageModel } from "./models";
+
+try {
+  process.loadEnvFile(".env");
+} catch {}
+
+const config = loadConfig();
+const ctx = createContext({
+  dbPath: config.dbPath,
+  llm: createLanguageModel(config),
+  embedder: createEmbedder(config),
+  loopIntervalMs: config.loopIntervalMs,
+});
+
+const app = createApp(ctx);
+app.use("/*", serveStatic({ root: config.publicDir }));
+app.get("*", serveStatic({ path: `${config.publicDir}/index.html` }));
+
+const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, (info) => {
+  console.log(`recall listening on http://${info.address}:${info.port}`);
+  console.log(`ask/triage: ${ctx.llm.available ? config.askModel : "disabled (no API key)"}; embeddings: ${ctx.embedder.model}`);
+});
+
+ctx.loop.start();
+
+const shutdown = async () => {
+  server.close();
+  await ctx.close();
+  process.exit(0);
+};
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);

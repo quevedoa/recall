@@ -1,0 +1,429 @@
+import { EditorView, basicSetup } from "codemirror";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
+import { Decoration, ViewPlugin, WidgetType, placeholder, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import type { EditorState, Range } from "@codemirror/state";
+import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
+import type { SyntaxNode } from "@lezer/common";
+import { tags as t } from "@lezer/highlight";
+
+export interface Editor {
+  get(): string;
+  set(text: string): void;
+  focus(): void;
+  destroy(): void;
+}
+
+export interface EditorOptions {
+  /** Called when a rendered [[wiki link]] is clicked. */
+  onWikiLink(target: string): void;
+  /** Notes to offer while typing inside [[…]], best match first. */
+  linkSuggestions(query: string): LinkSuggestion[];
+  placeholder?: string;
+}
+
+export interface LinkSuggestion {
+  title: string;
+  /** Shown next to the title, e.g. the folder path. */
+  detail: string;
+  /** Text inserted between the brackets. */
+  insert: string;
+}
+
+/* ───────── [[ link completion ───────── */
+
+export function linkCompletion(opts: Pick<EditorOptions, "linkSuggestions">) {
+  return (ctx: CompletionContext): CompletionResult | null => {
+    const m = ctx.matchBefore(/\[\[[^\[\]|\n]*/);
+    if (!m || inCode(ctx.state, m.from)) return null;
+    const query = m.text.slice(2);
+    const options: Completion[] = opts.linkSuggestions(query).map((s) => ({
+      label: s.title,
+      detail: s.detail,
+      type: "text",
+      apply: (view, _c, from, to) => {
+        const closed = view.state.sliceDoc(to, to + 2) === "]]";
+        view.dispatch({
+          changes: { from, to, insert: closed ? s.insert : `${s.insert}]]` },
+          selection: { anchor: from + s.insert.length + 2 },
+        });
+      },
+    }));
+    if (!options.length) return null;
+    return { from: m.from + 2, options, filter: false };
+  };
+}
+
+/* ───────── live preview: render markdown everywhere except the lines holding the cursor ───────── */
+
+class BulletWidget extends WidgetType {
+  eq() {
+    return true;
+  }
+  toDOM() {
+    const s = document.createElement("span");
+    s.className = "cm-md-bullet";
+    s.textContent = "•";
+    return s;
+  }
+}
+
+class TaskWidget extends WidgetType {
+  constructor(readonly checked: boolean) {
+    super();
+  }
+  eq(o: TaskWidget) {
+    return o.checked === this.checked;
+  }
+  toDOM() {
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = this.checked;
+    box.className = "cm-md-task";
+    box.setAttribute("aria-label", this.checked ? "Done" : "To do");
+    return box;
+  }
+  ignoreEvent() {
+    return false;
+  }
+}
+
+class RuleWidget extends WidgetType {
+  eq() {
+    return true;
+  }
+  toDOM() {
+    const s = document.createElement("span");
+    s.className = "cm-md-hr";
+    return s;
+  }
+}
+
+const hidden = Decoration.replace({});
+const bullet = Decoration.replace({ widget: new BulletWidget() });
+const rule = Decoration.replace({ widget: new RuleWidget() });
+const taskOn = Decoration.replace({ widget: new TaskWidget(true) });
+const taskOff = Decoration.replace({ widget: new TaskWidget(false) });
+const inlineCode = Decoration.mark({ class: "cm-md-code" });
+
+const WIKI = /\[\[([^\[\]|\n]+?)(?:\|([^\[\]\n]*?))?\]\]/g;
+const CODE_NODES = new Set(["InlineCode", "FencedCode", "CodeBlock", "CodeText"]);
+const SAFE_HREF = /^(https?:|mailto:)/i;
+
+function inCode(state: EditorState, pos: number): boolean {
+  for (let n: SyntaxNode | null =syntaxTree(state).resolveInner(pos, 1); n; n = n.parent) if (CODE_NODES.has(n.name)) return true;
+  return false;
+}
+
+function buildDecorations(view: EditorView): DecorationSet {
+  const { state } = view;
+  const doc = state.doc;
+  const active = new Set<number>();
+  if (view.hasFocus) {
+    for (const r of state.selection.ranges) {
+      for (let l = doc.lineAt(r.from).number; l <= doc.lineAt(r.to).number; l++) active.add(l);
+    }
+  }
+  const isActive = (pos: number) => active.has(doc.lineAt(pos).number);
+  const out: Range<Decoration>[] = [];
+  const seen = new Set<string>();
+  const add = (key: string, r: Range<Decoration>) => {
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(r);
+  };
+  const sameLine = (from: number, to: number) => doc.lineAt(from).number === doc.lineAt(to).number;
+  const replace = (from: number, to: number, deco: Decoration = hidden) => {
+    if (to <= from || !sameLine(from, to) || isActive(from)) return;
+    add(`r${from}:${to}`, deco.range(from, to));
+  };
+  const lineClass = (pos: number, cls: string) => {
+    const line = doc.lineAt(pos);
+    add(`l${line.from}:${cls}`, Decoration.line({ class: cls }).range(line.from));
+  };
+  const eachLine = (from: number, to: number, fn: (lineStart: number, first: boolean, last: boolean) => void) => {
+    const a = doc.lineAt(from).number;
+    const b = doc.lineAt(to).number;
+    for (let l = a; l <= b; l++) fn(doc.line(l).from, l === a, l === b);
+  };
+  const withSpace = (to: number) => (doc.sliceString(to, to + 1) === " " ? to + 1 : to);
+
+  for (const { from, to } of view.visibleRanges) {
+    syntaxTree(state).iterate({
+      from,
+      to,
+      enter: (node) => {
+        const name = node.name;
+        const parent = node.node.parent?.name ?? "";
+        const heading = /^ATXHeading(\d)$/.exec(name);
+        if (heading) {
+          lineClass(node.from, `cm-md-h cm-md-h${heading[1]}`);
+          return;
+        }
+        switch (name) {
+          case "HeaderMark":
+            if (parent.startsWith("ATXHeading")) replace(node.from, withSpace(node.to));
+            break;
+          case "EmphasisMark":
+          case "StrikethroughMark":
+            replace(node.from, node.to);
+            break;
+          case "InlineCode":
+            add(`c${node.from}:${node.to}`, inlineCode.range(node.from, node.to));
+            break;
+          case "CodeMark":
+            if (parent === "InlineCode") replace(node.from, node.to);
+            break;
+          case "Link": {
+            const marks = node.node.getChildren("LinkMark");
+            if (marks.length < 2 || isActive(node.from) || !sameLine(node.from, node.to)) break;
+            const url = node.node.getChild("URL");
+            const href = url ? doc.sliceString(url.from, url.to) : "";
+            replace(marks[0]!.from, marks[0]!.to);
+            replace(marks[1]!.from, node.to);
+            if (marks[0]!.to < marks[1]!.from) {
+              add(
+                `a${node.from}`,
+                Decoration.mark({ class: "cm-md-link", attributes: SAFE_HREF.test(href) ? { "data-href": href, title: href } : {} }).range(marks[0]!.to, marks[1]!.from),
+              );
+            }
+            break;
+          }
+          case "Blockquote":
+            eachLine(node.from, node.to, (l) => lineClass(l, "cm-md-quote"));
+            break;
+          case "QuoteMark":
+            replace(node.from, withSpace(node.to));
+            break;
+          case "FencedCode":
+          case "CodeBlock":
+            eachLine(node.from, node.to, (l, first, last) =>
+              lineClass(l, `cm-md-codeblock${first ? " cm-md-codeblock-first" : ""}${last ? " cm-md-codeblock-last" : ""}`),
+            );
+            break;
+          case "Table":
+            eachLine(node.from, node.to, (l) => lineClass(l, "cm-md-table"));
+            break;
+          case "ListMark": {
+            const item = node.node.parent;
+            if (item?.parent?.name !== "BulletList") break;
+            if (item.getChild("Task")) replace(node.from, withSpace(node.to));
+            else replace(node.from, node.to, bullet);
+            break;
+          }
+          case "TaskMarker":
+            replace(node.from, node.to, /x/i.test(doc.sliceString(node.from, node.to)) ? taskOn : taskOff);
+            break;
+          case "HorizontalRule":
+            replace(node.from, node.to, rule);
+            break;
+        }
+      },
+    });
+
+    // [[wiki links]] are not part of the markdown grammar, so find them line by line.
+    for (let pos = from; pos <= to; ) {
+      const line = doc.lineAt(pos);
+      for (const m of line.text.matchAll(WIKI)) {
+        if (!m[1]!.trim()) continue;
+        const start = line.from + m.index!;
+        const end = start + m[0].length;
+        if (inCode(state, start)) continue;
+        const target = m[1]!.trim();
+        if (isActive(start)) {
+          add(`w${start}`, Decoration.mark({ class: "cm-md-wikilink" }).range(start, end));
+          continue;
+        }
+        const textFrom = m[2] !== undefined ? start + 2 + m[1]!.length + 1 : start + 2;
+        replace(start, textFrom);
+        replace(end - 2, end);
+        if (textFrom < end - 2) add(`w${start}`, Decoration.mark({ class: "cm-md-wikilink", attributes: { "data-wiki": target, title: target } }).range(textFrom, end - 2));
+      }
+      pos = line.to + 1;
+    }
+  }
+  return Decoration.set(out, true);
+}
+
+const livePreview = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) {
+      this.decorations = buildDecorations(view);
+    }
+    update(u: ViewUpdate) {
+      if (u.docChanged || u.viewportChanged || u.selectionSet || u.focusChanged || syntaxTree(u.startState) !== syntaxTree(u.state)) {
+        this.decorations = buildDecorations(u.view);
+      }
+    }
+  },
+  { decorations: (v) => v.decorations },
+);
+
+function toggleTask(view: EditorView, el: Element) {
+  const line = view.state.doc.lineAt(view.posAtDOM(el));
+  const m = /^(\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[)([ xX])\]/.exec(line.text);
+  if (!m) return;
+  const at = line.from + m[1]!.length;
+  view.dispatch({ changes: { from: at, to: at + 1, insert: m[2] === " " ? "x" : " " } });
+}
+
+function clickHandlers(opts: EditorOptions) {
+  return EditorView.domEventHandlers({
+    mousedown(e, view) {
+      if (e.button !== 0) return false;
+      const el = e.target as HTMLElement;
+      if (el instanceof HTMLInputElement && el.classList.contains("cm-md-task")) {
+        e.preventDefault();
+        toggleTask(view, el);
+        return true;
+      }
+      const wiki = el.closest?.("[data-wiki]");
+      if (wiki) {
+        e.preventDefault();
+        opts.onWikiLink(wiki.getAttribute("data-wiki")!);
+        return true;
+      }
+      const link = el.closest?.("[data-href]");
+      if (link) {
+        e.preventDefault();
+        window.open(link.getAttribute("data-href")!, "_blank", "noopener");
+        return true;
+      }
+      return false;
+    },
+  });
+}
+
+/* ───────── look ───────── */
+
+// Colours come from the CSS custom properties in style.css, so light and dark mode both follow the page theme.
+const theme = EditorView.theme({
+  "&": { color: "var(--fg)", backgroundColor: "transparent", fontSize: "15.5px" },
+  "&.cm-focused": { outline: "none" },
+  ".cm-scroller": { fontFamily: "var(--ui)", lineHeight: "1.65", overflow: "visible" },
+  ".cm-content": { caretColor: "var(--blue)", padding: "0 0 120px" },
+  ".cm-line": { padding: "0" },
+  ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--blue)", borderLeftWidth: "2px" },
+  "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection": {
+    backgroundColor: "var(--select) !important",
+  },
+  ".cm-activeLine": { backgroundColor: "transparent" },
+  ".cm-gutters": { display: "none" },
+  ".cm-placeholder": { color: "var(--bg3)" },
+  ".cm-matchingBracket, &.cm-focused .cm-matchingBracket": { backgroundColor: "var(--bg1)", outline: "none" },
+  ".cm-searchMatch": { backgroundColor: "var(--mark)" },
+  ".cm-panels": { backgroundColor: "var(--bg0s)", color: "var(--fg)" },
+  ".cm-panels.cm-panels-bottom": { borderTop: "1px solid var(--line)" },
+  ".cm-tooltip": { backgroundColor: "var(--bg0h)", border: "1px solid var(--bg2)", borderRadius: "8px", color: "var(--fg)" },
+  ".cm-tooltip.cm-tooltip-autocomplete": { padding: "4px", boxShadow: "var(--shadow)", borderRadius: "10px" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul": { fontFamily: "var(--ui)", fontSize: "13.5px", maxHeight: "16em", minWidth: "240px", maxWidth: "min(460px, 90vw)" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li": { padding: "5px 10px", borderRadius: "6px", lineHeight: "1.4", display: "flex", alignItems: "baseline", gap: "10px" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]": { backgroundColor: "var(--blue) !important", color: "var(--on-accent) !important" },
+  ".cm-tooltip-autocomplete .cm-completionIcon": { display: "none" },
+  ".cm-tooltip-autocomplete .cm-completionLabel": { color: "inherit", fontWeight: "550" },
+  ".cm-tooltip-autocomplete .cm-completionDetail": {
+    marginLeft: "auto",
+    fontStyle: "normal",
+    fontSize: "12px",
+    color: "var(--fg4)",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  ".cm-tooltip-autocomplete li[aria-selected] .cm-completionDetail": { color: "var(--on-accent)", opacity: "0.8" },
+  ".cm-tooltip-autocomplete .cm-completionMatchedText": { textDecoration: "none", color: "inherit" },
+
+  ".cm-line.cm-md-h": { color: "var(--fg0)", fontWeight: "700", letterSpacing: "-0.01em", lineHeight: "1.3" },
+  ".cm-line.cm-md-h1": { fontSize: "1.55em", paddingTop: "0.7em", paddingBottom: "0.15em", letterSpacing: "-0.018em" },
+  ".cm-line.cm-md-h2": { fontSize: "1.23em", paddingTop: "0.9em", paddingBottom: "0.1em" },
+  ".cm-line.cm-md-h3": { fontSize: "1.07em", paddingTop: "0.8em" },
+  ".cm-line.cm-md-h4, .cm-line.cm-md-h5, .cm-line.cm-md-h6": { paddingTop: "0.6em" },
+  ".cm-line.cm-md-quote": { borderLeft: "2px solid var(--bg3)", paddingLeft: "15px", color: "var(--fg3)", fontStyle: "italic" },
+  ".cm-line.cm-md-codeblock": { backgroundColor: "var(--bg0s)", fontFamily: "var(--mono)", fontSize: "0.84em", lineHeight: "1.6", padding: "0 16px", color: "var(--fg2)" },
+  ".cm-line.cm-md-codeblock-first": { paddingTop: "10px", borderTopLeftRadius: "8px", borderTopRightRadius: "8px" },
+  ".cm-line.cm-md-codeblock-last": { paddingBottom: "10px", borderBottomLeftRadius: "8px", borderBottomRightRadius: "8px" },
+  ".cm-line.cm-md-table": { fontFamily: "var(--mono)", fontSize: "0.84em" },
+  ".cm-md-code": { fontFamily: "var(--mono)", fontSize: "0.84em", backgroundColor: "var(--bg1)", color: "var(--fg2)", padding: "1px 4px", borderRadius: "4px" },
+  ".cm-md-bullet": { color: "var(--bg3)", display: "inline-block", width: "0.7em" },
+  ".cm-md-hr": { display: "inline-block", width: "100%", height: "1px", verticalAlign: "middle", backgroundColor: "var(--bg2)" },
+  ".cm-md-link, .cm-md-wikilink": {
+    color: "var(--blue)",
+    textDecoration: "underline",
+    textDecorationColor: "var(--link-line)",
+    textUnderlineOffset: "3px",
+  },
+  ".cm-md-link[data-href], .cm-md-wikilink[data-wiki]": { cursor: "pointer" },
+  ".cm-md-link[data-href]:hover, .cm-md-wikilink[data-wiki]:hover": { textDecorationColor: "var(--blue)" },
+  ".cm-md-task": {
+    appearance: "none",
+    WebkitAppearance: "none",
+    width: "15px",
+    height: "15px",
+    margin: "0 4px 0 0",
+    verticalAlign: "-2px",
+    border: "1.5px solid var(--bg3)",
+    borderRadius: "4px",
+    display: "inline-grid",
+    placeItems: "center",
+    cursor: "pointer",
+  },
+  ".cm-md-task:checked": { backgroundColor: "var(--aqua)", borderColor: "var(--aqua)" },
+  ".cm-md-task:checked::after": {
+    content: '""',
+    width: "8px",
+    height: "4px",
+    border: "2px solid var(--on-accent)",
+    borderTop: "0",
+    borderRight: "0",
+    transform: "rotate(-45deg) translate(1px, -1px)",
+  },
+});
+
+const highlight = HighlightStyle.define([
+  { tag: t.heading, color: "var(--fg0)", fontWeight: "700" },
+  { tag: t.strong, color: "var(--fg0)", fontWeight: "650" },
+  { tag: t.emphasis, fontStyle: "italic" },
+  { tag: t.strikethrough, textDecoration: "line-through", color: "var(--gray)" },
+  { tag: [t.link, t.url], color: "var(--blue)" },
+  { tag: t.quote, color: "var(--fg3)", fontStyle: "italic" },
+  { tag: t.monospace, fontFamily: "var(--mono)" },
+  { tag: [t.processingInstruction, t.contentSeparator, t.meta, t.labelName], color: "var(--bg3)" },
+  { tag: t.list, color: "var(--bg3)" },
+  { tag: [t.keyword, t.operator], color: "var(--red)" },
+  { tag: [t.string, t.special(t.string)], color: "var(--green)" },
+  { tag: [t.number, t.bool, t.atom], color: "var(--purple)" },
+  { tag: t.comment, color: "var(--gray)", fontStyle: "italic" },
+]);
+
+export function createEditor(parent: HTMLElement, doc: string, onChange: (text: string) => void, opts: EditorOptions): Editor {
+  let silent = false;
+  const view = new EditorView({
+    doc,
+    parent,
+    extensions: [
+      basicSetup,
+      markdown({ base: markdownLanguage }),
+      markdownLanguage.data.of({ autocomplete: linkCompletion(opts) }),
+      theme,
+      syntaxHighlighting(highlight),
+      livePreview,
+      clickHandlers(opts),
+      placeholder(opts.placeholder ?? "Start writing…"),
+      EditorView.lineWrapping,
+      EditorView.updateListener.of((u) => {
+        if (u.docChanged && !silent) onChange(u.state.doc.toString());
+      }),
+    ],
+  });
+  return {
+    get: () => view.state.doc.toString(),
+    set(text) {
+      silent = true;
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
+      silent = false;
+    },
+    focus: () => view.focus(),
+    destroy: () => view.destroy(),
+  };
+}

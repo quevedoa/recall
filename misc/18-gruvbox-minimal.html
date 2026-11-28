@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="en" data-view="desktop">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>18 Gruvbox Light · Minimal — Notes UI</title>
+<link rel="stylesheet" href="../shared/frame.css">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+#desktop, #mobile {
+  /* same palette as 17 Gruvbox Light: Gruvbox ink + accents on neutral warm paper */
+  --bg0h:#fdfcfa; --bg0:#f8f6f1; --bg0s:#f1eee7; --bg1:#e9e5dc; --bg2:#d6d1c5; --bg3:#b9b3a5;
+  --fg0:#282828; --fg:#3c3836; --fg2:#504945; --fg3:#665c54; --fg4:#7c6f64; --gray:#928374;
+  --red:#cc241d; --green:#79740e; --yellow:#b57614; --yellow-b:#d79921; --blue:#076678; --blue-b:#458588; --purple:#8f3f71; --aqua:#427b58; --orange:#af3a03; --orange-b:#d65d0e;
+  --line:#e4e0d6; --ui:"Inter",-apple-system,"Segoe UI",sans-serif; --mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
+}
+svg.ic { width:16px; height:16px; flex:none; stroke:currentColor; fill:none; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
+.av { width:20px; height:20px; border-radius:50%; display:grid; place-items:center; font:700 9.5px/1 var(--ui); color:#fdfcfa; flex:none; }
+.av.m { background:#cc241d; } .av.j { background:#427b58; } .av.p { background:#8f3f71; }
+.stack { display:flex; } .stack .av { margin-left:-5px; box-shadow:0 0 0 2px var(--bg0); } .stack .av:first-child { margin-left:0; }
+mark { background:rgba(215,153,33,.26); color:inherit; border-radius:2px; padding:0 2px; }
+kbd { font:500 10.5px var(--mono); color:var(--fg4); }
+.sp { flex:1; }
+
+/* ───────── Desktop: one sheet of paper — no ribbon, no tabs, no panels, no status bar ───────── */
+#desktop { display:grid; grid-template-columns:var(--navw) minmax(0,1fr) var(--asw); background:var(--bg0); color:var(--fg); font:13px/1.45 var(--ui); --navw:252px; --asw:276px; }
+
+/* directory: a single column of collapsible rows */
+.nav { display:flex; flex-direction:column; min-height:0; padding-top:18px; border-right:1px solid var(--line); }
+.vault { padding:0 18px 12px; font-weight:700; font-size:14px; color:var(--fg0); display:flex; align-items:baseline; gap:8px; }
+.vault small { font:500 11px var(--mono); color:var(--gray); }
+.find { margin:0 12px 10px; height:30px; flex:none; display:flex; align-items:center; gap:7px; padding:0 9px; background:var(--bg1); border-radius:8px; color:var(--fg4); cursor:text; }
+.find:hover { background:var(--bg2); } .find svg { width:14px; height:14px; } .find kbd { margin-left:auto; }
+.tree { flex:1; min-height:0; overflow:hidden auto; padding:2px 10px 12px; scrollbar-width:thin; scrollbar-color:var(--bg2) transparent; }
+.kids { margin-left:9px; padding-left:7px; border-left:1px solid var(--line); }
+.node:not(.open) > .kids { display:none; }
+.row { height:27px; display:flex; align-items:center; gap:5px; padding:0 8px 0 2px; border-radius:6px; color:var(--fg2); white-space:nowrap; cursor:pointer; user-select:none; }
+.row:hover { background:var(--bg0s); }
+.row .tw { width:13px; height:13px; color:var(--bg3); stroke-width:2; transition:transform .12s ease; }
+.node.open > .row .tw { transform:rotate(90deg); } .row .tw.none { visibility:hidden; }
+.row > svg.t { display:none; }
+.row .nm { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.row .ct { font:500 10.5px var(--mono); color:var(--bg3); }
+.row .qc { font:600 10.5px var(--mono); color:var(--orange-b); display:flex; align-items:center; }
+.row .qc svg { width:10px; height:10px; stroke-width:2.2; }
+.row .pd { width:6px; height:6px; border-radius:50%; background:var(--red); flex:none; }
+.row.anc { color:var(--fg0); }
+.row.sel, .row.sel:hover { background:var(--bg1); color:var(--fg0); font-weight:650; } .row.sel .tw { color:var(--fg4); }
+.nav-foot { flex:none; padding:10px 18px 16px; display:flex; flex-direction:column; gap:7px; font-size:12px; color:var(--fg4); }
+.nav-foot a { display:flex; align-items:center; gap:7px; color:var(--fg2); cursor:pointer; } .nav-foot a:hover { color:var(--blue); } .nav-foot svg { width:13px; height:13px; }
+.nav-foot span::before { content:""; display:inline-block; width:6px; height:6px; border-radius:50%; background:var(--green); margin:0 10px 1px 3px; }
+
+/* the note */
+.main { display:flex; flex-direction:column; min-width:0; min-height:0; }
+.bar { height:54px; flex:none; display:flex; align-items:center; gap:14px; padding:0 40px; font-size:12.5px; color:var(--fg4); white-space:nowrap; }
+.bar b { color:var(--fg); font-weight:550; } .bar a { color:var(--fg2); cursor:pointer; } .bar a:hover { color:var(--blue); } .bar svg { width:16px; height:16px; }
+.doc { flex:1; min-height:0; overflow:hidden auto; padding:14px 40px 60px; scrollbar-width:thin; scrollbar-color:var(--bg2) transparent; }
+.page { max-width:680px; margin:0 auto; font-size:15.5px; line-height:1.65; }
+.page h1 { font-size:32px; line-height:1.15; letter-spacing:-.022em; color:var(--fg0); margin:0 0 7px; font-weight:700; }
+.meta { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:12.5px; color:var(--fg4); margin-bottom:22px; }
+.ty { display:inline-flex; gap:7px; align-items:center; } .ty b { color:var(--fg0); font-weight:650; } .ty i { font-style:normal; color:var(--bg3); } .ty u { text-decoration:none; color:var(--gray); display:inline-flex; align-items:center; gap:3px; cursor:pointer; } .ty svg { width:11px; height:11px; color:var(--orange-b); stroke-width:2.2; }
+.page blockquote { margin:0 0 6px; padding:1px 0 1px 15px; border-left:2px solid var(--bg3); color:var(--fg3); font-style:italic; }
+.page h2 { font-size:19px; color:var(--fg0); margin:26px 0 6px; font-weight:700; letter-spacing:-.01em; }
+.page ul { margin:0; padding-left:22px; } .page li { margin:3px 0; } .page li::marker { color:var(--bg3); }
+.page strong { color:var(--fg0); font-weight:650; }
+a.wl { color:var(--blue); text-decoration:underline; text-decoration-color:rgba(7,102,120,.3); text-underline-offset:3px; cursor:pointer; }
+a.wl:hover { text-decoration-color:var(--blue); }
+ul.tasks { list-style:none; padding-left:2px !important; } ul.tasks li { display:flex; gap:10px; align-items:flex-start; }
+.cb { width:15px; height:15px; margin-top:6px; border:1.5px solid var(--bg3); border-radius:4px; flex:none; display:grid; place-items:center; }
+.cb.on { background:var(--aqua); border-color:var(--aqua); }
+.cb.on::after { content:""; width:8px; height:4px; border:2px solid #fdfcfa; border-top:0; border-right:0; transform:rotate(-45deg) translate(1px,-1px); }
+.done { color:var(--gray); text-decoration:line-through; }
+.caret { display:inline-block; position:relative; width:2px; height:1.15em; background:var(--red); vertical-align:text-bottom; margin-left:1px; animation:blink 1.1s steps(1) infinite; }
+.caret::after { content:"Maya"; position:absolute; left:4px; top:2px; background:var(--red); color:#fdfcfa; font:700 10px/1 var(--ui); padding:2px 5px; border-radius:3px; white-space:nowrap; }
+@keyframes blink { 50% { background:transparent; } }
+.page pre { margin:10px 0 14px; padding:14px 16px; background:var(--bg0s); border-radius:8px; font:13px/1.55 var(--mono); color:var(--fg2); overflow:hidden; }
+pre .s { color:var(--green); } pre .f { color:var(--yellow); } pre .c { color:var(--gray); font-style:italic; } pre .n { color:var(--purple); }
+code.i { font:12.5px var(--mono); background:var(--bg1); color:var(--fg2); padding:1px 5px; border-radius:4px; }
+.page table { width:100%; border-collapse:collapse; font-size:14px; margin:4px 0 16px; }
+.page th { text-align:left; font:600 11px/1 var(--ui); letter-spacing:.06em; text-transform:uppercase; color:var(--fg4); padding:8px 0; border-bottom:1px solid var(--bg2); }
+.page td { padding:7px 0; border-bottom:1px solid var(--line); }
+
+/* the margin: quick notes, backlinks, presence — plain text, hairlines only */
+.aside { min-height:0; overflow:hidden; padding:68px 28px 0 6px; font-size:12.5px; color:var(--fg3); }
+.ah { display:flex; align-items:center; gap:6px; font:600 11px/1 var(--ui); letter-spacing:.06em; text-transform:uppercase; color:var(--fg4); margin:0 0 10px; }
+.ah svg { width:12px; height:12px; color:var(--orange-b); stroke-width:2.2; } .ah span { margin-left:auto; font:500 11px var(--mono); letter-spacing:0; color:var(--bg3); }
+.jot { display:flex; align-items:center; gap:6px; padding:0 0 8px; border-bottom:1px solid var(--bg2); color:var(--gray); font-size:13px; }
+.jot i { width:1.5px; height:15px; background:var(--orange-b); animation:blink 1.1s steps(1) infinite; } .jot kbd { margin-left:auto; }
+.q { padding:9px 0; border-bottom:1px solid var(--line); line-height:1.45; color:var(--fg); }
+.q small { display:flex; gap:10px; margin-top:3px; font-size:11px; color:var(--gray); } .q small time { font:400 10px/1.6 var(--mono); margin-right:auto; } .q small a { color:var(--orange); cursor:pointer; }
+.more { display:block; padding:8px 0 0; color:var(--fg4); font-size:12px; cursor:pointer; } .more:hover { color:var(--blue); }
+.sec { margin-top:30px; }
+.b { padding:7px 0; border-bottom:1px solid var(--line); }
+.b b { display:block; color:var(--fg0); font-weight:600; } .b span { display:block; color:var(--fg4); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.here { display:flex; align-items:center; gap:8px; padding:3px 0; color:var(--fg2); } .here i { width:7px; height:7px; border-radius:50%; } .here em { font-style:normal; color:var(--gray); }
+
+/* search: a floating Spotlight-style panel — list on the left, answer on the right (as in 03 Columns) */
+.scrim { position:absolute; inset:0; z-index:20; background:rgba(60,56,54,.22); }
+.spot { position:absolute; z-index:21; left:50%; top:72px; transform:translateX(-50%); width:880px; max-width:calc(100% - 72px); max-height:calc(100% - 104px); display:flex; flex-direction:column; background:var(--bg0h); border:1px solid var(--bg2); border-radius:14px; box-shadow:0 34px 80px -22px rgba(60,56,54,.55), 0 2px 6px rgba(60,56,54,.08); overflow:hidden; }
+.spot-in { height:60px; flex:none; display:flex; align-items:center; gap:12px; padding:0 14px 0 20px; border-bottom:1px solid var(--line); }
+.spot-in > svg { width:20px; height:20px; color:var(--fg4); }
+.spot-in input { flex:1; min-width:0; border:0; outline:0; background:none; font:500 21px var(--ui); letter-spacing:-.01em; color:var(--fg0); caret-color:var(--blue); }
+.modes { display:flex; gap:2px; background:var(--bg1); border-radius:8px; padding:2px; flex:none; }
+.modes span { padding:5px 13px; border-radius:6px; font-size:12.5px; font-weight:550; color:var(--fg4); }
+.modes span.on { background:var(--bg0h); color:var(--fg0); box-shadow:0 1px 2px rgba(60,56,54,.18); }
+.spot-b { flex:1; min-height:0; display:flex; }
+.sl { width:372px; flex:none; overflow:hidden auto; padding:4px 8px 10px; border-right:1px solid var(--line); scrollbar-width:thin; }
+.gh { margin:11px 10px 4px; font:600 11.5px/1.2 var(--ui); color:var(--fg4); } .gh.qh { color:var(--orange); }
+.hit { display:flex; gap:9px; padding:7px 10px; border-radius:8px; }
+.hit > svg { width:16px; height:16px; margin-top:1px; color:var(--gray); } .hit.qk > svg { color:var(--orange-b); }
+.hit div { min-width:0; }
+.hit .ti { color:var(--fg0); font-weight:550; font-size:13.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.hit .su { color:var(--fg4); font-size:12px; line-height:1.4; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.hit.on { background:var(--blue); } .hit.on .ti { color:#fdfcfa; } .hit.on .su { color:rgba(253,252,250,.82); } .hit.on > svg { color:#fdfcfa; }
+.sr { flex:1; min-width:0; overflow:hidden auto; padding:18px 22px 18px; }
+.lbl { display:flex; align-items:center; gap:7px; font-size:12px; font-weight:600; color:var(--fg4); margin-bottom:8px; } .lbl svg { width:15px; height:15px; color:var(--orange); }
+.sr h3 { font-size:18px; line-height:1.3; letter-spacing:-.012em; color:var(--fg0); margin:0 0 10px; font-weight:700; }
+.sr p { font-size:14px; line-height:1.6; margin:0 0 14px; } .sr p b { color:var(--fg0); }
+sup.c, .srcl em { display:inline-grid; place-items:center; width:16px; height:16px; border-radius:50%; background:rgba(7,102,120,.13); color:var(--blue); font:700 9.5px/1 var(--mono); font-style:normal; }
+sup.c { margin-left:2px; vertical-align:2px; }
+.srcl { border:1px solid var(--line); border-radius:9px; overflow:hidden; margin-bottom:14px; }
+.srcl div { display:flex; align-items:center; gap:10px; padding:7px 11px; border-top:1px solid var(--line); font-size:13px; color:var(--fg0); }
+.srcl div:first-child { border-top:0; } .srcl i { margin-left:auto; font-style:normal; font-size:12px; color:var(--gray); }
+.fol { display:flex; flex-wrap:wrap; gap:6px; } .fol span { padding:4px 11px; border-radius:99px; background:var(--bg1); font-size:12.5px; color:var(--fg2); }
+.save { display:flex; gap:16px; margin-top:16px; font-size:12px; } .save a { display:flex; align-items:center; gap:5px; color:var(--fg3); cursor:pointer; } .save a:hover { color:var(--blue); } .save svg { width:12px; height:12px; } .save a:last-child svg { color:var(--orange-b); }
+.spot-ft { height:36px; flex:none; display:flex; align-items:center; gap:16px; padding:0 16px; border-top:1px solid var(--line); background:var(--bg0); font-size:12px; color:var(--fg4); white-space:nowrap; }
+.spot-ft kbd { border:1px solid var(--bg2); border-radius:4px; padding:0 5px; background:var(--bg0h); margin-right:3px; }
+
+@media (max-width:1400px) { #desktop { --navw:232px; --asw:240px; } .doc, .bar { padding-left:30px; padding-right:30px; } .sl { width:330px; } }
+@media (max-height:800px) { .page h2 { margin-top:18px; } .meta { margin-bottom:14px; } .sec { margin-top:20px; } .aside { padding-top:60px; } }
+
+/* ───────── iPhone ───────── */
+#mobile { background:linear-gradient(#ebe8e0,#d9d4c8); color:#665c54; }
+#mobile .screen { background:var(--bg0); color:var(--fg); font:15px/1.4 var(--ui); display:flex; flex-direction:column; }
+.m-top { flex:none; display:flex; align-items:center; gap:10px; padding:8px 20px 12px; }
+.m-top h4 { margin:0; font-size:27px; font-weight:700; letter-spacing:-.025em; color:var(--fg0); }
+.m-find { flex:none; margin:0 16px 10px; height:40px; display:flex; align-items:center; gap:8px; padding:0 12px; background:var(--bg1); border-radius:11px; color:var(--fg4); font-size:16px; }
+.m-find svg { width:17px; height:17px; } .m-find b { color:var(--fg0); font-weight:500; } .m-find i { width:2px; height:20px; background:var(--blue); margin-left:-5px; } .m-find u { margin-left:auto; text-decoration:none; color:var(--bg3); }
+.m-body { flex:1; min-height:0; overflow:hidden; padding:0 14px; }
+.mtree { padding:0; overflow:hidden; }
+.mtree .kids { margin-left:11px; padding-left:9px; }
+.mtree .row { height:41px; font-size:16px; gap:7px; padding:0 10px 0 2px; border-radius:9px; }
+.mtree .row .tw { width:16px; height:16px; } .mtree .row .ct, .mtree .row .qc { font-size:12.5px; } .mtree .row .qc svg { width:11px; height:11px; }
+.m-dock { flex:none; display:flex; align-items:center; padding:8px 18px 38px; font-size:14px; color:var(--fg3); }
+.m-dock a { display:flex; align-items:center; gap:7px; } .m-dock a svg { width:16px; height:16px; }
+.m-dock .zap { margin-left:auto; width:52px; height:52px; border-radius:50%; background:var(--fg0); color:#fabd2f; display:grid; place-items:center; box-shadow:0 8px 18px -6px rgba(40,40,40,.5); } .m-dock .zap svg { width:22px; height:22px; stroke-width:2; }
+.m-nav { flex:none; height:44px; display:flex; align-items:center; gap:10px; padding:0 16px; font-size:15px; color:var(--fg4); }
+.m-nav .bk { display:flex; align-items:center; gap:2px; color:var(--blue); font-weight:550; } .m-nav .bk svg { transform:rotate(180deg); width:18px; height:18px; stroke-width:2.2; } .m-nav > svg { width:21px; height:21px; }
+.m-doc { flex:1; min-height:0; overflow:hidden; padding:4px 22px 0; font-size:16px; line-height:1.58; -webkit-mask:linear-gradient(#000 90%, transparent); mask:linear-gradient(#000 90%, transparent); }
+.m-doc h1 { font-size:28px; letter-spacing:-.022em; color:var(--fg0); margin:0 0 6px; line-height:1.15; }
+.m-doc .meta { margin-bottom:14px; }
+.m-doc blockquote { margin:0 0 4px; padding-left:13px; border-left:2px solid var(--bg3); color:var(--fg3); font-style:italic; }
+.m-doc h2 { font-size:19px; color:var(--fg0); margin:18px 0 4px; }
+.m-doc ul { margin:0; padding-left:20px; } .m-doc li { margin:3px 0; } .m-doc strong { color:var(--fg0); }
+.m-doc .cb { width:17px; height:17px; margin-top:5px; }
+.m-doc pre { margin:8px 0; padding:11px 13px; background:var(--bg0s); border-radius:9px; font:12.5px/1.5 var(--mono); color:var(--fg2); }
+.m-line { flex:none; display:flex; justify-content:space-between; padding:13px 24px 40px; font-size:13px; color:var(--fg4); border-top:1px solid var(--line); }
+.m-line b { color:var(--fg0); font-weight:650; } .m-line .z { color:var(--orange); } .m-line .z b { color:var(--orange); }
+.m-seg { flex:none; margin:0 16px 10px; display:flex; background:var(--bg1); border-radius:9px; padding:2px; }
+.m-seg span { flex:1; height:30px; display:grid; place-items:center; border-radius:7px; font-size:13.5px; font-weight:550; color:var(--fg4); }
+.m-seg span.on { background:var(--bg0h); color:var(--fg0); box-shadow:0 1px 2px rgba(60,56,54,.18); }
+.m-ans { margin:0 2px 4px; padding:13px 14px 12px; background:var(--bg0h); border:1px solid var(--line); border-radius:13px; font-size:14px; line-height:1.5; }
+.m-ans h5 { margin:0 0 5px; font-size:15.5px; color:var(--fg0); letter-spacing:-.01em; }
+.m-ans .srcl { margin:10px 0 0; } .m-ans .srcl div { padding:6px 10px; font-size:13px; }
+.m-gh { margin:13px 6px 2px; font:600 12px/1.2 var(--ui); color:var(--fg4); } .m-gh.qh { color:var(--orange); }
+.m-hit { display:flex; gap:10px; padding:7px 6px; border-bottom:1px solid var(--line); }
+.m-hit svg { width:17px; height:17px; color:var(--gray); margin-top:2px; } .m-hit.qk svg { color:var(--orange-b); }
+.m-hit div { min-width:0; flex:1; } .m-hit b { display:block; color:var(--fg0); font-weight:550; font-size:14.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .m-hit span { display:block; font-size:12.5px; color:var(--fg4); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="g-note" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></symbol>
+  <symbol id="g-inbox" viewBox="0 0 24 24"><path d="M4 13l2.5-8h11L20 13v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM4 13h5a3 3 0 0 0 6 0h5"/></symbol>
+  <symbol id="g-bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></symbol>
+  <symbol id="g-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="g-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="g-dl" viewBox="0 0 24 24"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/></symbol>
+  <symbol id="g-dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+  <symbol id="g-spark" viewBox="0 0 24 24"><path d="M11 3l1.9 5.1L18 10l-5.1 1.9L11 17l-1.9-5.1L4 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></symbol>
+</svg>
+
+<main id="desktop">
+  <nav class="nav">
+    <div class="vault">Field Notes <small>42</small></div>
+    <div class="find" data-open-search><svg class="ic"><use href="#g-search"/></svg>Search or ask<kbd>⌘K</kbd></div>
+    <div class="tree">
+<div class="node"><div class="row inbox"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-inbox"/></svg><span class="nm">Inbox</span><span class="qc"><svg class="ic"><use href="#g-bolt"/></svg>4</span></div></div>
+<div class="node open"><div class="row anc"><svg class="ic tw"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Product Ideas</span><span class="qc"><svg class="ic"><use href="#g-bolt"/></svg>1</span><span class="ct">3</span></div>
+<div class="kids">
+<div class="node open onsel"><div class="row sel"><svg class="ic tw"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Notes App Vision</span><span class="qc"><svg class="ic"><use href="#g-bolt"/></svg>2</span><span class="ct">3</span></div>
+<div class="kids">
+<div class="node"><div class="row"><svg class="ic tw"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Smart Search Spec</span><span class="ct">2</span></div>
+<div class="kids">
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Ranking Signals</span></div></div>
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Ask Prompt Experiments</span></div></div>
+</div></div>
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Collaboration Model</span><span class="pd"></span></div></div>
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Export &amp; Portability</span></div></div>
+</div></div>
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Pricing Experiments</span></div></div>
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Competitor Teardowns</span></div></div>
+</div></div>
+<div class="node"><div class="row"><svg class="ic tw"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Reading</span><span class="ct">3</span></div>
+<div class="kids">
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">How to Take Smart Notes</span></div></div>
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">The Design of Everyday Things</span></div></div>
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Thinking in Systems</span></div></div>
+</div></div>
+<div class="node"><div class="row"><svg class="ic tw"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Journal</span><span class="qc"><svg class="ic"><use href="#g-bolt"/></svg>2</span><span class="ct">3</span></div>
+<div class="kids">
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">2026-11-26</span></div></div>
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">2026-11-25</span></div></div>
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Weekly Review — W47</span></div></div>
+</div></div>
+<div class="node"><div class="row"><svg class="ic tw"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Projects</span><span class="ct">2</span></div>
+<div class="kids">
+<div class="node"><div class="row"><svg class="ic tw"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Kitchen Renovation</span><span class="ct">2</span></div>
+<div class="kids">
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Budget</span></div></div>
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Contractor Quotes</span></div></div>
+</div></div>
+<div class="node"><div class="row"><svg class="ic tw"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Lisbon Trip</span><span class="ct">2</span></div>
+<div class="kids">
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Itinerary</span></div></div>
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Packing List</span></div></div>
+</div></div>
+</div></div>
+<div class="node"><div class="row"><svg class="ic tw"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">People</span><span class="ct">2</span></div>
+<div class="kids">
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Maya Chen</span></div></div>
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Jonas Weber</span></div></div>
+</div></div>
+    </div>
+    <div class="nav-foot">
+      <a><svg class="ic"><use href="#g-dl"/></svg>Export all as Markdown</a>
+      <span>Synced · 3 here</span>
+    </div>
+  </nav>
+
+  <section class="main">
+    <div class="bar">
+      <span>Product Ideas / <b>Notes App Vision</b></span>
+      <span class="sp"></span>
+      <div class="stack"><span class="av m">M</span><span class="av j">J</span><span class="av p">P</span></div>
+      <a>Share</a>
+      <svg class="ic"><use href="#g-dots"/></svg>
+    </div>
+    <div class="doc">
+      <article class="page">
+        <h1>Notes App Vision</h1>
+        <div class="meta">
+          <span class="ty"><b>Note</b><i>/</i><u><svg class="ic"><use href="#g-bolt"/></svg>Quick note</u></span><span>·</span><span>#product #vision</span><span>·</span><span>edited 2 min ago</span>
+        </div>
+        <blockquote>A note is a place, not a file. Every note can hold other notes.</blockquote>
+        <h2>Principles</h2>
+        <ul>
+          <li><strong>Nesting is native</strong> — any note can be a parent. No folders, ever.</li>
+          <li><strong>Links over hierarchy</strong> — connect ideas with <a class="wl">Smart Search Spec</a> and <a class="wl">How to Take Smart Notes</a>.</li>
+          <li><em>Plain text forever</em> — everything exports to Markdown. See <a class="wl">Export &amp; Portability</a>.</li>
+        </ul>
+        <h2>Open questions</h2>
+        <ul class="tasks">
+          <li><span class="cb on"></span><span class="done">Should children inherit tags from their parent?</span></li>
+          <li><span class="cb"></span><span>How do live cursors work offline? → <a class="wl">Collaboration Model</a><span class="caret"></span></span></li>
+          <li><span class="cb"></span><span>Pricing for teams → <a class="wl">Pricing Experiments</a></span></li>
+        </ul>
+        <h2>Search sketch</h2>
+<pre><span class="f">search</span>(<span class="s">"offline sync"</span>, {
+  in: [<span class="s">"titles"</span>, <span class="s">"content"</span>],
+  ask: <span class="n">true</span>   <span class="c">// let the LLM answer from my notes</span>
+})</pre>
+        <table>
+          <thead><tr><th>Mode</th><th>Trigger</th><th>Returns</th></tr></thead>
+          <tbody>
+            <tr><td>Keyword</td><td>just type</td><td>matching passages</td></tr>
+            <tr><td>Title</td><td><code class="i">t:</code></td><td>note titles</td></tr>
+            <tr><td>Ask</td><td><code class="i">?</code> or Tab</td><td>an answer with sources</td></tr>
+          </tbody>
+        </table>
+      </article>
+    </div>
+  </section>
+
+  <aside class="aside">
+    <div class="ah"><svg class="ic"><use href="#g-bolt"/></svg>Quick notes<span>2 here</span></div>
+    <div class="jot"><i></i>Jot something…<kbd>⏎</kbd></div>
+    <div class="q">What if the search bar doubles as capture? Type, then ⇧⏎.<small><time>today 9:31</time><a>Promote to note</a></small></div>
+    <div class="q">Quick notes should be promotable to full notes with one key.<small><time>Thu 21:40</time><a>Promote to note</a></small></div>
+    <a class="more">4 more in Inbox →</a>
+
+    <div class="sec">
+      <div class="ah">Backlinks<span>3</span></div>
+      <div class="b"><b>Weekly Review — W47</b><span>…revisit <mark>Notes App Vision</mark> principles before Friday’s demo…</span></div>
+      <div class="b"><b>Competitor Teardowns</b><span>…a note as a container — see <mark>Notes App Vision</mark>.</span></div>
+      <div class="b"><b>Maya Chen</b><span>Reviewing <mark>Notes App Vision</mark> together on Thursday.</span></div>
+    </div>
+
+    <div class="sec">
+      <div class="ah">Here now<span>3</span></div>
+      <div class="here"><i style="background:#cc241d"></i>Maya <em>editing “Open questions”</em></div>
+      <div class="here"><i style="background:#427b58"></i>Jonas <em>viewing</em></div>
+      <div class="here"><i style="background:#8f3f71"></i>Priya <em>commented 14 min ago</em></div>
+    </div>
+  </aside>
+
+  <!-- Search: Spotlight-style panel -->
+  <div class="scrim" data-search-overlay data-close-search></div>
+  <div class="spot" data-search-overlay>
+    <div class="spot-in">
+      <svg class="ic"><use href="#g-search"/></svg>
+      <input data-search-input value="offline sync" spellcheck="false">
+      <div class="modes"><span class="on">Keyword</span><span>Titles</span><span>Ask</span></div>
+    </div>
+    <div class="spot-b">
+      <div class="sl">
+        <div class="gh">Ask your notes</div>
+        <div class="hit on"><svg class="ic"><use href="#g-spark"/></svg><div><div class="ti">What did I decide about offline sync?</div><div class="su">Answer from 3 notes</div></div></div>
+        <div class="gh">Titles</div>
+        <div class="hit"><svg class="ic"><use href="#g-note"/></svg><div><div class="ti"><mark>Offline Sync</mark> strategy</div><div class="su">Product Ideas › Notes App Vision › Collaboration Model</div></div></div>
+        <div class="hit"><svg class="ic"><use href="#g-note"/></svg><div><div class="ti">Collaboration Model</div><div class="su">Product Ideas › Notes App Vision</div></div></div>
+        <div class="gh">In notes</div>
+        <div class="hit"><svg class="ic"><use href="#g-note"/></svg><div><div class="ti">Notes App Vision</div><div class="su">“How do live cursors work <mark>offline</mark>? → Collaboration Model”</div></div></div>
+        <div class="hit"><svg class="ic"><use href="#g-note"/></svg><div><div class="ti">Weekly Review — W47</div><div class="su">“…<mark>sync</mark> conflicts should keep both versions, never silently drop…”</div></div></div>
+        <div class="hit"><svg class="ic"><use href="#g-note"/></svg><div><div class="ti">Thinking in Systems</div><div class="su">“…delays in feedback loops, like <mark>offline</mark> edits arriving late…”</div></div></div>
+        <div class="gh qh">Quick notes</div>
+        <div class="hit qk"><svg class="ic"><use href="#g-bolt"/></svg><div><div class="ti"><mark>Offline sync</mark> — try Automerge before writing our own?</div><div class="su">Inbox · today 8:47</div></div></div>
+      </div>
+      <div class="sr">
+        <div class="lbl"><svg class="ic"><use href="#g-spark"/></svg>Answer · from your notes</div>
+        <h3>What did I decide about offline sync?</h3>
+        <p>You haven’t fully decided yet. In <b>Collaboration Model</b> you lean toward CRDTs so edits merge automatically when devices reconnect&#8288;<sup class="c">1</sup>. In <b>Weekly Review — W47</b> you added that sync conflicts should keep both versions rather than drop one&#8288;<sup class="c">2</sup>. The one open question, from <b>Notes App Vision</b>, is how live cursors should behave while offline&#8288;<sup class="c">3</sup>.</p>
+        <div class="srcl">
+          <div><em>1</em>Collaboration Model<i>Notes App Vision</i></div>
+          <div><em>2</em>Weekly Review — W47<i>Journal</i></div>
+          <div><em>3</em>Notes App Vision<i>Product Ideas</i></div>
+        </div>
+        <div class="fol"><span>Summarize the Collaboration Model</span><span>What’s still open before Friday’s demo?</span><span>Which notes mention CRDTs?</span></div>
+        <div class="save"><a><svg class="ic"><use href="#g-note"/></svg>Save answer as a note</a><a><svg class="ic"><use href="#g-bolt"/></svg>Save as a quick note</a></div>
+      </div>
+    </div>
+    <div class="spot-ft"><span><kbd>↑</kbd><kbd>↓</kbd>Navigate</span><span><kbd>⏎</kbd>Open</span><span><kbd>Tab</kbd>Ask a follow-up</span><span><kbd>⇧⏎</kbd>Save query as a quick note</span><span class="sp"></span><span data-close-search style="cursor:pointer"><kbd>esc</kbd>Close</span></div>
+  </div>
+</main>
+
+<main id="mobile"><div class="phones">
+  <figure class="phone"><div class="screen">
+    <div class="statusbar"><span>9:41</span><i></i></div>
+    <div class="m-top"><h4>Field Notes</h4><span class="sp"></span><div class="stack"><span class="av m">M</span><span class="av j">J</span></div></div>
+    <div class="m-find"><svg class="ic"><use href="#g-search"/></svg>Search or ask</div>
+    <div class="m-body"><div class="tree mtree">
+<div class="node"><div class="row inbox"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-inbox"/></svg><span class="nm">Inbox</span><span class="qc"><svg class="ic"><use href="#g-bolt"/></svg>4</span></div></div>
+<div class="node open"><div class="row anc"><svg class="ic tw"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Product Ideas</span><span class="qc"><svg class="ic"><use href="#g-bolt"/></svg>1</span><span class="ct">3</span></div>
+<div class="kids">
+<div class="node open onsel"><div class="row sel"><svg class="ic tw"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Notes App Vision</span><span class="qc"><svg class="ic"><use href="#g-bolt"/></svg>2</span><span class="ct">3</span></div>
+<div class="kids">
+<div class="node"><div class="row"><svg class="ic tw"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Smart Search Spec</span><span class="ct">2</span></div>
+<div class="kids">
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Ranking Signals</span></div></div>
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Ask Prompt Experiments</span></div></div>
+</div></div>
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Collaboration Model</span><span class="pd"></span></div></div>
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Export &amp; Portability</span></div></div>
+</div></div>
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Pricing Experiments</span></div></div>
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Competitor Teardowns</span></div></div>
+</div></div>
+<div class="node"><div class="row"><svg class="ic tw"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Reading</span><span class="ct">3</span></div>
+<div class="kids">
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">How to Take Smart Notes</span></div></div>
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">The Design of Everyday Things</span></div></div>
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Thinking in Systems</span></div></div>
+</div></div>
+<div class="node"><div class="row"><svg class="ic tw"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Journal</span><span class="qc"><svg class="ic"><use href="#g-bolt"/></svg>2</span><span class="ct">3</span></div>
+<div class="kids">
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">2026-11-26</span></div></div>
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">2026-11-25</span></div></div>
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Weekly Review — W47</span></div></div>
+</div></div>
+<div class="node"><div class="row"><svg class="ic tw"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Projects</span><span class="ct">2</span></div>
+<div class="kids">
+<div class="node"><div class="row"><svg class="ic tw"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Kitchen Renovation</span><span class="ct">2</span></div>
+<div class="kids">
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Budget</span></div></div>
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Contractor Quotes</span></div></div>
+</div></div>
+<div class="node"><div class="row"><svg class="ic tw"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Lisbon Trip</span><span class="ct">2</span></div>
+<div class="kids">
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Itinerary</span></div></div>
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Packing List</span></div></div>
+</div></div>
+</div></div>
+<div class="node"><div class="row"><svg class="ic tw"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">People</span><span class="ct">2</span></div>
+<div class="kids">
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Maya Chen</span></div></div>
+<div class="node"><div class="row"><svg class="ic tw none"><use href="#g-chev"/></svg><svg class="ic t"><use href="#g-note"/></svg><span class="nm">Jonas Weber</span></div></div>
+</div></div>
+    </div></div>
+    <div class="m-dock"><a><svg class="ic"><use href="#g-dl"/></svg>Export all as Markdown</a><span class="zap"><svg class="ic"><use href="#g-bolt"/></svg></span></div>
+  </div><figcaption>Notes — collapsible tree, ⚡ to jot</figcaption></figure>
+
+  <figure class="phone"><div class="screen">
+    <div class="statusbar"><span>9:41</span><i></i></div>
+    <div class="m-nav"><span class="bk"><svg class="ic"><use href="#g-chev"/></svg>Product Ideas</span><span class="sp"></span><div class="stack"><span class="av m">M</span><span class="av j">J</span><span class="av p">P</span></div><svg class="ic"><use href="#g-dots"/></svg></div>
+    <div class="m-doc">
+      <h1>Notes App Vision</h1>
+      <div class="meta"><span class="ty"><b>Note</b><i>/</i><u><svg class="ic"><use href="#g-bolt"/></svg>Quick note</u></span><span>·</span><span>edited 2 min ago</span></div>
+      <blockquote>A note is a place, not a file. Every note can hold other notes.</blockquote>
+      <h2>Principles</h2>
+      <ul>
+        <li><strong>Nesting is native</strong> — any note can be a parent. No folders, ever.</li>
+        <li><strong>Links over hierarchy</strong> — connect ideas with <a class="wl">Smart Search Spec</a> and <a class="wl">How to Take Smart Notes</a>.</li>
+        <li><em>Plain text forever</em> — see <a class="wl">Export &amp; Portability</a>.</li>
+      </ul>
+      <h2>Open questions</h2>
+      <ul class="tasks">
+        <li><span class="cb on"></span><span class="done">Should children inherit tags?</span></li>
+        <li><span class="cb"></span><span>How do live cursors work offline? → <a class="wl">Collaboration Model</a><span class="caret"></span></span></li>
+        <li><span class="cb"></span><span>Pricing for teams → <a class="wl">Pricing Experiments</a></span></li>
+      </ul>
+      <h2>Search sketch</h2>
+<pre><span class="f">search</span>(<span class="s">"offline sync"</span>, {
+  ask: <span class="n">true</span>
+})</pre>
+    </div>
+    <div class="m-line"><span><b>3</b> inside</span><span><b>5</b> links</span><span><b>3</b> backlinks</span><span class="z"><b>⚡ 2</b> quick</span></div>
+  </div><figcaption>Note</figcaption></figure>
+
+  <figure class="phone"><div class="screen">
+    <div class="statusbar"><span>9:41</span><i></i></div>
+    <div class="m-find" style="margin-top:6px"><svg class="ic"><use href="#g-search"/></svg><b>offline sync</b><i></i><u>Cancel</u></div>
+    <div class="m-seg"><span class="on">Keyword</span><span>Titles</span><span>Ask</span></div>
+    <div class="m-body">
+      <div class="m-ans">
+        <div class="lbl"><svg class="ic"><use href="#g-spark"/></svg>Answer · from your notes</div>
+        <h5>What did I decide about offline sync?</h5>
+        Not fully decided. You lean toward CRDTs so edits merge on reconnect&#8288;<sup class="c">1</sup>; conflicts should keep both versions&#8288;<sup class="c">2</sup>; live cursors while offline are still open&#8288;<sup class="c">3</sup>.
+        <div class="srcl"><div><em>1</em>Collaboration Model<i>Notes App Vision</i></div><div><em>2</em>Weekly Review — W47<i>Journal</i></div><div><em>3</em>Notes App Vision<i>Product Ideas</i></div></div>
+      </div>
+      <div class="m-gh">Titles</div>
+      <div class="m-hit"><svg class="ic"><use href="#g-note"/></svg><div><b><mark>Offline Sync</mark> strategy</b><span>… › Notes App Vision › Collaboration Model</span></div></div>
+      <div class="m-gh">In notes</div>
+      <div class="m-hit"><svg class="ic"><use href="#g-note"/></svg><div><b>Notes App Vision</b><span>“How do live cursors work <mark>offline</mark>?”</span></div></div>
+      <div class="m-hit"><svg class="ic"><use href="#g-note"/></svg><div><b>Weekly Review — W47</b><span>“…<mark>sync</mark> conflicts should keep both…”</span></div></div>
+      <div class="m-gh qh">Quick notes</div>
+      <div class="m-hit qk"><svg class="ic"><use href="#g-bolt"/></svg><div><b><mark>Offline sync</mark> — try Automerge first?</b><span>Inbox · today 8:47</span></div></div>
+    </div>
+  </div><figcaption>Search &amp; ask</figcaption></figure>
+</div></main>
+
+<script src="../shared/designs.js?v=4"></script>
+<script src="../shared/nav.js?v=4"></script>
+<script>
+// Collapsible rows: click any note that holds something to fold / unfold it.
+document.querySelectorAll('.tree .row').forEach(function (r) {
+  r.addEventListener('click', function () {
+    var n = r.parentElement;
+    if (n.classList.contains('node') && n.querySelector(':scope > .kids')) n.classList.toggle('open');
+  });
+});
+</script>
+</body>
+</html>

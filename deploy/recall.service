@@ -1,0 +1,17 @@
+[Unit]
+Description=Recall notes
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=qvdo
+WorkingDirectory=/home/qvdo/qvdo/recall
+ExecStart=/usr/bin/npm start
+ExecStartPost=/usr/bin/tailscale serve --bg --set-path / 3000
+Restart=on-failure
+RestartSec=3
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=multi-user.target
