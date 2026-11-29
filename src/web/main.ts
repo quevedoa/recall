@@ -1490,7 +1490,10 @@ function hideSearchPanel() {
 
 function openSearch() {
   const { page, search } = splitHash();
-  if (search === null) history.pushState(null, "", searchUrl(page, searchInput().value));
+  if (search === null) {
+    history.pushState(null, "", searchUrl(page, searchInput().value));
+    stepBackToClose = true;
+  }
   showSearchPanel();
   const input = searchInput();
   input.focus();
@@ -1504,11 +1507,21 @@ function abortSearch() {
   searchController?.abort();
 }
 
+/*
+ * Whether the entry under the current search entry is known to be the page it was opened over.
+ * True when this page pushed it or Back/Forward reached it within this page; false when the page
+ * loaded straight onto it, where Back might leave the app, so closing just rewrites the URL instead.
+ */
+let stepBackToClose = true;
+
 function closeSearch() {
   if ($("search-panel").hidden) return;
   abortSearch();
   hideSearchPanel();
-  if (splitHash().search !== null) history.back();
+  const { page, search } = splitHash();
+  if (search === null) return;
+  if (stepBackToClose) history.back();
+  else history.replaceState(history.state, "", page);
 }
 
 /** Keep the search entry's URL on the current query, so coming back (or a reload) finds it. */
@@ -1793,16 +1806,14 @@ async function main() {
   setupRefetch();
   $("zap").addEventListener("click", quickNote);
   window.addEventListener("hashchange", () => {
+    stepBackToClose = true;
     syncSearch();
     if (splitHash().page !== renderedPage) render();
   });
-  // Loaded straight onto a search entry (a reload, or the browser restoring the tab): put the page
-  // underneath back into history first, so closing search steps back to it instead of leaving the app.
-  const opened = splitHash();
-  if (opened.search !== null) {
-    history.replaceState(null, "", opened.page);
-    history.pushState(null, "", searchUrl(opened.page, opened.search));
-  }
+  // Loaded straight onto a search entry (a reload, or a back swipe that reloads the whole page, as the
+  // iPhone home-screen web app does): leave history alone. Rewriting it while the browser is still
+  // finishing that navigation left the web app's history out of step and sent it on to Home.
+  if (splitHash().search !== null) stepBackToClose = false;
   state.status = await api.status().catch(() => state.status);
   const askButton = $("ask-button") as HTMLButtonElement;
   askButton.disabled = !state.status.ask;
