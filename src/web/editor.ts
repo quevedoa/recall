@@ -6,7 +6,7 @@ import { Prec, type EditorState, type Range } from "@codemirror/state";
 import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
 import type { SyntaxNode } from "@lezer/common";
 import { tags as t } from "@lezer/highlight";
-import { indentListItem, outdentListItem } from "./lists";
+import { indentLines, outdentLines } from "./lists";
 
 export interface Editor {
   get(): string;
@@ -467,8 +467,8 @@ export function createEditor(parent: HTMLElement, doc: string, onChange: (text: 
       syntaxHighlighting(highlight),
       livePreview,
       clickHandlers(opts),
-      // Tab / Shift-Tab nest list items and tasks. Outside a list Tab still moves focus, so the keyboard never gets trapped.
-      Prec.high(keymap.of([{ key: "Tab", run: indentListItem, shift: outdentListItem }])),
+      // Tab / Shift-Tab nest list items and tasks (and shift plain lines). Press Escape first to Tab out of the editor.
+      Prec.high(keymap.of([{ key: "Tab", run: indentLines, shift: outdentLines }])),
       placeholder(opts.placeholder ?? "Start writing…"),
       EditorView.lineWrapping,
       EditorView.updateListener.of((u) => {

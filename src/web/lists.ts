@@ -1,6 +1,8 @@
-import { EditorSelection, type ChangeSpec, type EditorState, type StateCommand } from "@codemirror/state";
+import { EditorSelection, EditorState, type ChangeSpec, type StateCommand } from "@codemirror/state";
 
-/* ───────── Tab / Shift-Tab on list items: nest and un-nest bullets, numbered items and tasks ───────── */
+/* ───────── Tab / Shift-Tab: nest and un-nest bullets, numbered items and tasks; plain lines shift by two spaces ───────── */
+
+const PLAIN_STEP = 2;
 
 // Leading whitespace, then the list marker and the space after it ("- ", "* ", "1. ", "2) ").
 const LIST_ITEM = /^([ \t]*)((?:[-*+]|\d+[.)])[ \t]+)/;
@@ -43,46 +45,48 @@ function itemAbove(state: EditorState, lineNo: number, indent: number, strict: b
   return null;
 }
 
-/** Move the list item on the first line of each selection (plus the rest of the selection and the item's sub-items) in or out one level. */
-function shiftItems(dir: 1 | -1): StateCommand {
+/** Shift the lines of each selection in or out one level. List items nest under their previous sibling and carry their sub-items along. */
+function shiftLines(dir: 1 | -1): StateCommand {
   return ({ state, dispatch }) => {
     const deltas = new Map<number, number>();
-    let handled = false;
     for (const range of state.selection.ranges) {
       const first = state.doc.lineAt(range.from);
-      const item = listItem(first.text);
-      if (!item) continue;
-      handled = true;
-      let target: number;
-      if (dir === 1) {
-        // Nest under the previous sibling; the first item of a list (or of a sub-list) has nothing to nest under.
-        const prev = itemAbove(state, first.number, item.indent, false);
-        if (!prev || prev.indent < item.indent) continue;
-        target = prev.indent + prev.marker;
-      } else {
-        if (item.indent === 0) continue;
-        target = itemAbove(state, first.number, item.indent, true)?.indent ?? 0;
-      }
-      const delta = target - item.indent;
-      // The selected lines, then any deeper lines that belong to the last one (its sub-items and wrapped text).
       let last = state.doc.lineAt(range.to).number;
-      const base = indentOf(state.doc.line(last).text);
-      for (let l = last + 1; l <= state.doc.lines; l++) {
-        const text = state.doc.line(l).text;
-        if (!text.trim()) continue;
-        if (indentOf(text) <= base) break;
-        last = l;
+      const item = listItem(first.text);
+      let delta: number;
+      if (item) {
+        let target: number;
+        if (dir === 1) {
+          // Nest under the previous sibling; the first item of a list (or of a sub-list) has nothing to nest under.
+          const prev = itemAbove(state, first.number, item.indent, false);
+          if (!prev || prev.indent < item.indent) continue;
+          target = prev.indent + prev.marker;
+        } else {
+          if (item.indent === 0) continue;
+          target = itemAbove(state, first.number, item.indent, true)?.indent ?? 0;
+        }
+        delta = target - item.indent;
+        // Take along the deeper lines that belong to the last selected line (its sub-items and wrapped text).
+        const base = indentOf(state.doc.line(last).text);
+        for (let l = last + 1; l <= state.doc.lines; l++) {
+          const text = state.doc.line(l).text;
+          if (!text.trim()) continue;
+          if (indentOf(text) <= base) break;
+          last = l;
+        }
+      } else {
+        delta = dir * PLAIN_STEP;
       }
       for (let l = first.number; l <= last; l++) if (!deltas.has(l)) deltas.set(l, delta);
     }
-    if (!handled) return false;
     const changes: ChangeSpec[] = [];
     for (const [l, delta] of deltas) {
       const line = state.doc.line(l);
-      if (!line.text.trim()) continue;
       const ws = /^[ \t]*/.exec(line.text)![0];
+      // Skip blank lines inside a selection, but not the line the cursor is on.
+      if (!line.text.trim() && deltas.size > 1) continue;
       const next = Math.max(0, columns(ws) + delta);
-      changes.push({ from: line.from, to: line.from + ws.length, insert: " ".repeat(next) });
+      if (next !== columns(ws) || ws.includes("\t")) changes.push({ from: line.from, to: line.from + ws.length, insert: " ".repeat(next) });
     }
     if (changes.length) {
       const set = state.changes(changes);
@@ -98,10 +102,18 @@ function shiftItems(dir: 1 | -1): StateCommand {
         }),
       );
     }
-    // Inside a list Tab always belongs to the editor, even when there is nothing to do, so focus does not jump away.
+    // Tab always belongs to the text, even when there is nothing to do, so focus never jumps to a browser button.
     return true;
   };
 }
 
-export const indentListItem = shiftItems(1);
-export const outdentListItem = shiftItems(-1);
+export const indentLines = shiftLines(1);
+export const outdentLines = shiftLines(-1);
+
+/** The same commands for a plain <textarea>: returns the new value and selection. */
+export function shiftText(text: string, from: number, to: number, dir: 1 | -1): { text: string; from: number; to: number } {
+  let state = EditorState.create({ doc: text, selection: EditorSelection.range(from, to) });
+  shiftLines(dir)({ state, dispatch: (tr) => (state = tr.state) });
+  const sel = state.selection.main;
+  return { text: state.doc.toString(), from: sel.from, to: sel.to };
+}

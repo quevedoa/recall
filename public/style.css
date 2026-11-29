@@ -2243,3 +2243,38 @@ button.pill svg {
     text-overflow: ellipsis;
   }
 }
+
+/* Outdent / Indent bar on top of the on-screen keyboard while writing (touch screens only) */
+.keybar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 50;
+  display: flex;
+  gap: 8px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--bg0s);
+}
+
+.keybar[hidden],
+.keybar-open .zap {
+  display: none;
+}
+
+.keybar button {
+  flex: 1;
+  padding: 9px 0;
+  border: 1px solid var(--bg2);
+  border-radius: 8px;
+  background: var(--bg0h);
+  color: var(--fg);
+  font: inherit;
+  font-size: 14px;
+  touch-action: manipulation;
+}
+
+.keybar button:active {
+  background: var(--bg1);
+}

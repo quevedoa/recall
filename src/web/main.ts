@@ -1,5 +1,6 @@
 import { api, ApiError, type KeywordHit, type Note, type QuickNote, type Status } from "./api";
 import { createEditor, openExternal, type Editor, type LinkSuggestion } from "./editor";
+import { setupIndenting } from "./indent";
 import { renderMarkdown } from "../shared/markdown";
 import { fuzzyFilter } from "../shared/fuzzy";
 import { findFolderByPath, folderChain, folderPath, linkTextFor, notePath, resolveLink, splitNotePath, type Tree, type TreeFolder } from "../shared/paths";
@@ -1803,6 +1804,7 @@ function setupRefetch() {
 async function main() {
   setupSearch();
   setupWikiLinks();
+  setupIndenting();
   setupRefetch();
   $("zap").addEventListener("click", quickNote);
   window.addEventListener("hashchange", () => {
