@@ -1,11 +1,12 @@
 import { EditorView, basicSetup } from "codemirror";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
-import { Decoration, ViewPlugin, WidgetType, placeholder, type DecorationSet, type ViewUpdate } from "@codemirror/view";
-import type { EditorState, Range } from "@codemirror/state";
+import { Decoration, ViewPlugin, WidgetType, keymap, placeholder, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import { Prec, type EditorState, type Range } from "@codemirror/state";
 import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
 import type { SyntaxNode } from "@lezer/common";
 import { tags as t } from "@lezer/highlight";
+import { indentListItem, outdentListItem } from "./lists";
 
 export interface Editor {
   get(): string;
@@ -455,6 +456,8 @@ export function createEditor(parent: HTMLElement, doc: string, onChange: (text: 
       syntaxHighlighting(highlight),
       livePreview,
       clickHandlers(opts),
+      // Tab / Shift-Tab nest list items and tasks. Outside a list Tab still moves focus, so the keyboard never gets trapped.
+      Prec.high(keymap.of([{ key: "Tab", run: indentListItem, shift: outdentListItem }])),
       placeholder(opts.placeholder ?? "Start writing…"),
       EditorView.lineWrapping,
       EditorView.updateListener.of((u) => {
