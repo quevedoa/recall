@@ -1075,6 +1075,19 @@ input.title::placeholder {
 
 /* ───────── inbox ───────── */
 
+/* invisible field that holds the keyboard open while Quick note switches to the Inbox (16px so iOS doesn't zoom) */
+.focus-proxy {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  font-size: 16px;
+  opacity: 0;
+  pointer-events: none;
+}
+
 .jot {
   display: grid;
   grid-template-columns: auto 1fr;

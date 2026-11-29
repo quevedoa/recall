@@ -860,9 +860,19 @@ function renderFolder(parentId: number | null): HTMLElement {
   return box;
 }
 
-function quickNote() {
-  if (route().view === "inbox") ($("capture") as HTMLTextAreaElement).focus();
-  else location.hash = "#/inbox";
+/**
+ * Open the Inbox with the cursor in the capture box. Phones only raise the keyboard for a focus that
+ * happens inside the tap itself, and the Inbox renders after it; so focus a hidden stand-in now and let
+ * renderInbox move focus to the real box, which keeps the keyboard up.
+ */
+function quickNote(e?: Event) {
+  e?.preventDefault();
+  if (route().view === "inbox") return ($("capture") as HTMLTextAreaElement).focus();
+  const proxy = h("input", { id: "focus-proxy", class: "focus-proxy", "aria-hidden": "true", tabindex: "-1" });
+  document.body.append(proxy);
+  proxy.focus({ preventScroll: true });
+  setTimeout(() => proxy.remove(), 3000);
+  location.hash = "#/inbox";
 }
 
 async function newNote(folderId: number | null, title: string) {
@@ -1389,6 +1399,7 @@ async function renderInbox() {
   ]);
   renderInboxList();
   text.focus();
+  document.getElementById("focus-proxy")?.remove();
   await loadInbox();
 }
 
@@ -1408,7 +1419,7 @@ async function renderHome() {
           { class: "home-actions" },
           h("button", { class: "card", onclick: () => openSearch() }, icon("search"), h("b", {}, state.status.ask ? "Search or ask" : "Search"), h("span", {}, "Press / anywhere")),
           h("button", { class: "card", onclick: () => startEditing({ kind: "new-note", parentId: null }) }, icon("plus"), h("b", {}, "New note"), h("span", {}, "At the top level")),
-          h("a", { class: "card", href: "#/inbox" }, icon("bolt"), h("b", {}, "Quick note"), h("span", {}, state.inbox.length ? `${state.inbox.length} in the Inbox` : "Inbox is empty")),
+          h("a", { class: "card", href: "#/inbox", onclick: quickNote }, icon("bolt"), h("b", {}, "Quick note"), h("span", {}, state.inbox.length ? `${state.inbox.length} in the Inbox` : "Inbox is empty")),
         ),
       ),
     ),
