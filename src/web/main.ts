@@ -161,10 +161,36 @@ function notice(message: string, opts: { tone?: "err" | "info"; actions?: [label
   if (!opts.actions?.length) noticeTimer = window.setTimeout(close, opts.tone === "err" ? 8000 : 4000);
 }
 
+/*
+ * While the search panel is open the URL carries it: `<page>?search=<query>`, e.g. `#/?search=foo`.
+ * Opening search pushes that entry, so following a result stacks the note on top of it and going
+ * back (including the mobile edge swipe, and even if the browser reloaded the page meanwhile)
+ * lands on it and reopens the panel instead of the page underneath. Closing steps back off it.
+ */
+const SEARCH_MARK = "?search=";
+
+/** The page part of the URL hash and, when the search panel belongs open, its query. */
+function splitHash(): { page: string; search: string | null } {
+  const hash = location.hash || "#/";
+  const i = hash.indexOf(SEARCH_MARK);
+  if (i < 0) return { page: hash, search: null };
+  const raw = hash.slice(i + SEARCH_MARK.length);
+  let search = raw;
+  try {
+    search = decodeURIComponent(raw);
+  } catch {
+    // Hand-edited, malformed escapes: use it as typed.
+  }
+  return { page: hash.slice(0, i), search };
+}
+
+const searchUrl = (page: string, q: string) => `${page}${SEARCH_MARK}${encodeURIComponent(q)}`;
+
 function route(): { view: "home" } | { view: "inbox" } | { view: "note"; id: number } {
-  const m = location.hash.match(/^#\/note\/(\d+)/);
+  const { page } = splitHash();
+  const m = page.match(/^#\/note\/(\d+)/);
   if (m) return { view: "note", id: Number(m[1]) };
-  if (location.hash.startsWith("#/inbox")) return { view: "inbox" };
+  if (page.startsWith("#/inbox")) return { view: "inbox" };
   return { view: "home" };
 }
 
@@ -1426,7 +1452,11 @@ async function renderHome() {
   ]);
 }
 
+/** The page `render` last drew; opening or closing search changes the hash but not the page. */
+let renderedPage: string | null = null;
+
 async function render() {
+  renderedPage = splitHash().page;
   const r = route();
   document.body.dataset.view = r.view;
   state.rowMenu = null;
@@ -1446,14 +1476,6 @@ function searchInput(): HTMLInputElement {
   return $("search") as HTMLInputElement;
 }
 
-/*
- * The open search panel has its own history entry (same URL, state `{ search: true }`).
- * Following a result pushes the note on top of it, so going back (including the mobile
- * edge swipe) lands on that entry and the panel reopens with its results instead of the
- * page underneath. Closing the panel steps back off the entry, so Back never reopens it.
- */
-const onSearchEntry = () => history.state?.search === true;
-
 function showSearchPanel() {
   $("search-panel").hidden = false;
   $("search-scrim").hidden = false;
@@ -1467,7 +1489,8 @@ function hideSearchPanel() {
 }
 
 function openSearch() {
-  if (!onSearchEntry()) history.pushState({ search: true }, "");
+  const { page, search } = splitHash();
+  if (search === null) history.pushState(null, "", searchUrl(page, searchInput().value));
   showSearchPanel();
   const input = searchInput();
   input.focus();
@@ -1475,24 +1498,54 @@ function openSearch() {
   if (!input.value.trim()) renderSearchEmpty();
 }
 
-function closeSearch() {
-  if ($("search-panel").hidden) return;
+function abortSearch() {
   askController?.abort();
   askController = null;
   searchController?.abort();
+}
+
+function closeSearch() {
+  if ($("search-panel").hidden) return;
+  abortSearch();
   hideSearchPanel();
-  if (onSearchEntry()) history.back();
+  if (splitHash().search !== null) history.back();
+}
+
+/** Keep the search entry's URL on the current query, so coming back (or a reload) finds it. */
+function rememberQuery(q: string) {
+  const { page, search } = splitHash();
+  if (search !== null && search !== q) history.replaceState(history.state, "", searchUrl(page, q));
+}
+
+/** After the hash changed (Back, Forward, a followed link, a reload): show or hide the panel to match. */
+function syncSearch() {
+  const { search } = splitHash();
+  if (search === null) {
+    if (!$("search-panel").hidden) {
+      abortSearch();
+      hideSearchPanel();
+    }
+    return;
+  }
+  showSearchPanel();
+  // Normally the panel still holds this query's results; after a reload it starts empty, so search again.
+  const input = searchInput();
+  if (input.value !== search) {
+    input.value = search;
+    runSearch(search);
+  }
 }
 
 /** A result was followed: hide the panel but keep its history entry and results so Back returns to them. */
 function leaveSearch(e: MouseEvent) {
   const href = (e.currentTarget as HTMLAnchorElement).getAttribute("href");
-  if (href === location.hash) {
+  if (href === splitHash().page) {
     // Already on that page: no navigation will happen, so this is just a close.
     e.preventDefault();
     closeSearch();
     return;
   }
+  rememberQuery(searchInput().value); // typing is debounced; don't come back to a stale query
   hideSearchPanel();
 }
 
@@ -1526,6 +1579,7 @@ function hitLink(hit: KeywordHit): HTMLElement {
 async function runSearch(q: string) {
   askController?.abort();
   searchController?.abort();
+  rememberQuery(q);
   if (!q.trim()) {
     renderSearchEmpty();
     return;
@@ -1573,6 +1627,7 @@ async function ask(question: string) {
   if (!question.trim()) return;
   searchController?.abort();
   askController?.abort();
+  rememberQuery(question);
   const controller = (askController = new AbortController());
   const answer = h("article", { class: "markdown answer" }, h("p", { class: "muted thinking" }, "Thinking…"));
   const sourcesEl = h("div", { class: "srcl" });
@@ -1737,13 +1792,17 @@ async function main() {
   setupWikiLinks();
   setupRefetch();
   $("zap").addEventListener("click", quickNote);
-  window.addEventListener("hashchange", () => render());
-  window.addEventListener("popstate", () => {
-    if (onSearchEntry()) showSearchPanel();
-    else if (!$("search-panel").hidden) closeSearch();
+  window.addEventListener("hashchange", () => {
+    syncSearch();
+    if (splitHash().page !== renderedPage) render();
   });
-  // A reload starts with an empty search box, so there is nothing to come back to.
-  if (onSearchEntry()) history.replaceState(null, "");
+  // Loaded straight onto a search entry (a reload, or the browser restoring the tab): put the page
+  // underneath back into history first, so closing search steps back to it instead of leaving the app.
+  const opened = splitHash();
+  if (opened.search !== null) {
+    history.replaceState(null, "", opened.page);
+    history.pushState(null, "", searchUrl(opened.page, opened.search));
+  }
   state.status = await api.status().catch(() => state.status);
   const askButton = $("ask-button") as HTMLButtonElement;
   askButton.disabled = !state.status.ask;
@@ -1753,6 +1812,7 @@ async function main() {
   );
   await Promise.all([loadTree(), loadInbox()]);
   await render();
+  syncSearch();
 }
 
 main();
