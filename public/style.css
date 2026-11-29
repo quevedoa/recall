@@ -1099,13 +1099,29 @@ input.title::placeholder {
   stroke-width: 2.2;
 }
 
+.jot {
+  cursor: text;
+}
+
+/* the card is the field: no second focus ring or resize grip inside it; the textarea grows with its content */
 .jot textarea {
   width: 100%;
   min-height: 64px;
+  max-height: 50vh;
   padding: 1px 0;
   font-size: 15px;
   line-height: 1.55;
-  resize: vertical;
+  resize: none;
+  overflow-y: auto;
+  field-sizing: content;
+}
+
+.jot textarea:focus-visible {
+  outline: none;
+}
+
+.jot-foot button.primary:disabled:hover {
+  background: var(--fg0);
 }
 
 .jot textarea::placeholder {

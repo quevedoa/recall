@@ -1300,13 +1300,24 @@ function renderInboxList() {
 async function renderInbox() {
   await leaveNote();
   const text = h("textarea", { id: "capture", placeholder: "Jot something…", rows: 3 });
+  const button = h("button", { class: "primary", onclick: () => capture(), disabled: true }, "Capture");
+  // Grow with the text (CSS field-sizing where supported) and only offer Capture once there is something to capture.
+  const sync = () => {
+    if (!CSS.supports("field-sizing", "content")) {
+      text.style.height = "auto";
+      text.style.height = `${text.scrollHeight}px`;
+    }
+    button.disabled = !text.value.trim();
+  };
   const capture = () =>
     act(async () => {
       if (!text.value.trim()) return;
       await api.capture(text.value);
       text.value = "";
+      sync();
       await loadInbox();
     });
+  text.addEventListener("input", sync);
   text.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) capture();
   });
@@ -1322,10 +1333,11 @@ async function renderInbox() {
         h("div", { class: "meta", id: "inbox-count" }),
         h(
           "div",
-          { class: "jot" },
+          // Clicking anywhere on the card (padding, icon) puts the cursor in the field.
+          { class: "jot", onclick: (e: Event) => e.target !== text && !(e.target as Element).closest("button") && text.focus() },
           icon("bolt"),
           text,
-          h("div", { class: "jot-foot" }, h("span", {}, h("kbd", {}, "Ctrl"), h("kbd", {}, "⏎"), " to capture"), h("button", { class: "primary", onclick: capture }, "Capture")),
+          h("div", { class: "jot-foot" }, h("span", {}, h("kbd", {}, "Ctrl"), h("kbd", {}, "⏎"), " to capture"), button),
         ),
         h("ul", { id: "inbox-list", class: "inbox" }),
       ),
