@@ -1,5 +1,7 @@
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
+import type { Context } from "hono";
+import { etag } from "hono/etag";
 import { createApp } from "./app";
 import { loadConfig } from "./config";
 import { createContext } from "./context";
@@ -18,8 +20,13 @@ const ctx = createContext({
 });
 
 const app = createApp(ctx);
-app.use("/*", serveStatic({ root: config.publicDir }));
-app.get("*", serveStatic({ path: `${config.publicDir}/index.html` }));
+// Without Cache-Control, browsers (phones especially) heuristically reuse an old app.js for a while
+// after it is rebuilt, so a fresh build doesn't show up. Make them check on every load;
+// the ETag turns an unchanged file into a quick 304.
+const revalidate = (_path: string, c: Context) => c.header("Cache-Control", "no-cache");
+app.use("/*", etag());
+app.use("/*", serveStatic({ root: config.publicDir, onFound: revalidate }));
+app.get("*", serveStatic({ path: `${config.publicDir}/index.html`, onFound: revalidate }));
 
 const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, (info) => {
   console.log(`recall listening on http://${info.address}:${info.port}`);
