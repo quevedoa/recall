@@ -9,4 +9,6 @@ await build({
   minify: true,
   sourcemap: true,
   logLevel: "warning",
+  // Stamped into the navigation log (src/web/debug.ts), to tell which build a phone is really running.
+  define: { __BUILD__: JSON.stringify(new Date().toISOString().slice(0, 16)) },
 });

@@ -1,3 +1,4 @@
+import { dlog, renderDebug } from "./debug";
 import { api, ApiError, type KeywordHit, type Note, type QuickNote, type Status } from "./api";
 import { createEditor, openExternal, type Editor, type LinkSuggestion } from "./editor";
 import { setupIndenting } from "./indent";
@@ -1457,6 +1458,7 @@ async function renderHome() {
 let renderedPage: string | null = null;
 
 async function render() {
+  dlog("render", true);
   renderedPage = splitHash().page;
   const r = route();
   document.body.dataset.view = r.view;
@@ -1478,12 +1480,14 @@ function searchInput(): HTMLInputElement {
 }
 
 function showSearchPanel() {
+  dlog("showSearchPanel", true);
   $("search-panel").hidden = false;
   $("search-scrim").hidden = false;
   document.body.classList.add("searching");
 }
 
 function hideSearchPanel() {
+  dlog("hideSearchPanel", true);
   $("search-panel").hidden = true;
   $("search-scrim").hidden = true;
   document.body.classList.remove("searching");
@@ -1802,6 +1806,7 @@ function setupRefetch() {
 }
 
 async function main() {
+  if (renderDebug()) return;
   setupSearch();
   setupWikiLinks();
   setupIndenting();
@@ -1812,9 +1817,9 @@ async function main() {
     syncSearch();
     if (splitHash().page !== renderedPage) render();
   });
-  // Loaded straight onto a search entry (a reload, or a back swipe that reloads the whole page, as the
-  // iPhone home-screen web app does): leave history alone. Rewriting it while the browser is still
-  // finishing that navigation left the web app's history out of step and sent it on to Home.
+  // Loaded straight onto a search entry (a reload, or a browser restoring the page on Back/Forward, as
+  // Chrome on iPhone sometimes does): show it but leave history alone. Rewriting entries while the
+  // browser is still finishing a history navigation is unreliable, and what lies underneath is unknown.
   if (splitHash().search !== null) stepBackToClose = false;
   state.status = await api.status().catch(() => state.status);
   const askButton = $("ask-button") as HTMLButtonElement;

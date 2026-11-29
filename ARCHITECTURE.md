@@ -61,6 +61,8 @@ Inside the process the code is split into modules, not services:
 - Tailscale's `serve` feature provides HTTPS on the server's tailnet name. Phone browsers need a secure origin for things like installing the app to the home screen, and a later iOS app needs HTTPS by default.
 - Authentication is kept as a single layer in the server, so a real login can be added later if the app is ever reached without Tailscale.
 - Backups copy the one SQLite file using SQLite's online backup, not a plain file copy while the server is running.
+- A rebuilt web app (`npm run build:web`) is served straight from `public/`, but server code only changes when the service restarts (`sudo systemctl restart recall`). Static files are sent with `Cache-Control: no-cache`, so phones pick up a new build on their next load; a home-screen web app left suspended can keep running an old one until it is closed and reopened.
+- Debugging on a phone: the web app keeps a navigation log (page loads with their build stamp, history calls, back/forward events, link clicks) in localStorage. Open `<app>/#/debug` to read, copy or clear it. A home-screen web app has its own storage, so its log is only readable from inside it.
 
 ## Data model
 
