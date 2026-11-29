@@ -106,6 +106,7 @@ const rule = Decoration.replace({ widget: new RuleWidget() });
 const taskOn = Decoration.replace({ widget: new TaskWidget(true) });
 const taskOff = Decoration.replace({ widget: new TaskWidget(false) });
 const inlineCode = Decoration.mark({ class: "cm-md-code" });
+const listIndent = Decoration.mark({ class: "cm-md-indent" });
 
 const WIKI = /\[\[([^\[\]|\n]+?)(?:\|([^\[\]\n]*?))?\]\]/g;
 const CODE_NODES = new Set(["InlineCode", "FencedCode", "CodeBlock", "CodeText"]);
@@ -242,6 +243,14 @@ function buildDecorations(view: EditorView): DecorationSet {
           case "Table":
             eachLine(node.from, node.to, (l) => lineClass(l, "cm-md-table"));
             break;
+          case "ListItem": {
+            // Nested items are indented with plain spaces, which are barely visible in a proportional font. Widen them.
+            const line = doc.lineAt(node.from);
+            if (node.from > line.from && /^[ \t]+$/.test(doc.sliceString(line.from, node.from))) {
+              add(`i${line.from}`, listIndent.range(line.from, node.from));
+            }
+            break;
+          }
           case "ListMark": {
             const item = node.node.parent;
             if (item?.parent?.name !== "BulletList") break;
@@ -393,6 +402,8 @@ const theme = EditorView.theme({
   ".cm-line.cm-md-codeblock-last": { paddingBottom: "10px", borderBottomLeftRadius: "8px", borderBottomRightRadius: "8px" },
   ".cm-line.cm-md-table": { fontFamily: "var(--mono)", fontSize: "0.84em" },
   ".cm-md-code": { fontFamily: "var(--mono)", fontSize: "0.84em", backgroundColor: "var(--bg1)", color: "var(--fg2)", padding: "1px 4px", borderRadius: "4px" },
+  // About 1.4em per nesting level (two spaces), so sub-items and sub-tasks sit visibly under their parent.
+  ".cm-md-indent": { letterSpacing: "0.45em", whiteSpace: "pre" },
   ".cm-md-bullet": { color: "var(--bg3)", display: "inline-block", width: "0.7em" },
   ".cm-md-hr": { display: "inline-block", width: "100%", height: "1px", verticalAlign: "middle", backgroundColor: "var(--bg2)" },
   ".cm-md-link, .cm-md-wikilink": {
