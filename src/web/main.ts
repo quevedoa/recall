@@ -1446,10 +1446,29 @@ function searchInput(): HTMLInputElement {
   return $("search") as HTMLInputElement;
 }
 
-function openSearch() {
+/*
+ * The open search panel has its own history entry (same URL, state `{ search: true }`).
+ * Following a result pushes the note on top of it, so going back (including the mobile
+ * edge swipe) lands on that entry and the panel reopens with its results instead of the
+ * page underneath. Closing the panel steps back off the entry, so Back never reopens it.
+ */
+const onSearchEntry = () => history.state?.search === true;
+
+function showSearchPanel() {
   $("search-panel").hidden = false;
   $("search-scrim").hidden = false;
   document.body.classList.add("searching");
+}
+
+function hideSearchPanel() {
+  $("search-panel").hidden = true;
+  $("search-scrim").hidden = true;
+  document.body.classList.remove("searching");
+}
+
+function openSearch() {
+  if (!onSearchEntry()) history.pushState({ search: true }, "");
+  showSearchPanel();
   const input = searchInput();
   input.focus();
   input.select();
@@ -1457,12 +1476,24 @@ function openSearch() {
 }
 
 function closeSearch() {
+  if ($("search-panel").hidden) return;
   askController?.abort();
   askController = null;
   searchController?.abort();
-  $("search-panel").hidden = true;
-  $("search-scrim").hidden = true;
-  document.body.classList.remove("searching");
+  hideSearchPanel();
+  if (onSearchEntry()) history.back();
+}
+
+/** A result was followed: hide the panel but keep its history entry and results so Back returns to them. */
+function leaveSearch(e: MouseEvent) {
+  const href = (e.currentTarget as HTMLAnchorElement).getAttribute("href");
+  if (href === location.hash) {
+    // Already on that page: no navigation will happen, so this is just a close.
+    e.preventDefault();
+    closeSearch();
+    return;
+  }
+  hideSearchPanel();
 }
 
 function renderSearchEmpty() {
@@ -1481,7 +1512,7 @@ function hitLink(hit: KeywordHit): HTMLElement {
   const href = quick ? "#/inbox" : `#/note/${hit.noteId}`;
   return h(
     "a",
-    { class: `hit${quick ? " qk" : ""}`, href, onclick: closeSearch },
+    { class: `hit${quick ? " qk" : ""}`, href, onclick: leaveSearch },
     icon(quick ? "bolt" : "note"),
     h(
       "div",
@@ -1514,7 +1545,7 @@ async function runSearch(q: string) {
             const folder = folderPath(state.tree, n.folderId);
             return h(
               "a",
-              { class: "hit", href: `#/note/${n.id}`, onclick: closeSearch },
+              { class: "hit", href: `#/note/${n.id}`, onclick: leaveSearch },
               icon("note"),
               h("div", {}, h("div", { class: "ti" }, n.title), h("div", { class: "su" }, folder ? folder.split("/").join(" › ") : "Top level")),
             );
@@ -1569,7 +1600,7 @@ async function ask(question: string) {
       ...list.map((s) =>
         h(
           "a",
-          { class: "src", href: s.kind === "quick" ? "#/inbox" : `#/note/${s.noteId}`, onclick: closeSearch },
+          { class: "src", href: s.kind === "quick" ? "#/inbox" : `#/note/${s.noteId}`, onclick: leaveSearch },
           h("div", { class: "src-head" }, h("em", {}, String(s.index)), h("span", { class: "src-name" }, s.path), s.heading && h("i", {}, s.heading)),
           ...(cited.get(s.index) ?? []).slice(0, 3).map((t) => h("blockquote", {}, t)),
         ),
@@ -1707,6 +1738,12 @@ async function main() {
   setupRefetch();
   $("zap").addEventListener("click", quickNote);
   window.addEventListener("hashchange", () => render());
+  window.addEventListener("popstate", () => {
+    if (onSearchEntry()) showSearchPanel();
+    else if (!$("search-panel").hidden) closeSearch();
+  });
+  // A reload starts with an empty search box, so there is nothing to come back to.
+  if (onSearchEntry()) history.replaceState(null, "");
   state.status = await api.status().catch(() => state.status);
   const askButton = $("ask-button") as HTMLButtonElement;
   askButton.disabled = !state.status.ask;
