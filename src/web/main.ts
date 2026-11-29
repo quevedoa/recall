@@ -377,9 +377,53 @@ function renderSidebar() {
     input.focus();
     if (hadFocus && selection) input.setSelectionRange(selection[0], selection[1]);
     else input.select();
-    if (state.editFocus) input.scrollIntoView({ block: "nearest" });
+    if (state.editFocus) {
+      input.scrollIntoView({ block: "nearest" });
+      revealAboveKeyboard(input);
+    }
     state.editFocus = false;
   }
+}
+
+/**
+ * Keep a just-focused field in view once the on-screen keyboard is up. The keyboard opens after focus,
+ * so a plain scrollIntoView runs too early; this re-checks whenever the visual viewport changes for a
+ * moment after focus, and treats the sticky bottom bar as covered space too.
+ */
+function revealAboveKeyboard(el: HTMLElement) {
+  const vv = window.visualViewport;
+  if (!vv || !matchMedia("(pointer: coarse)").matches) return;
+  const fit = () => {
+    if (!el.isConnected || document.activeElement !== el) return stop();
+    const top = vv.offsetTop;
+    let bottom = vv.offsetTop + vv.height;
+    const foot = document.querySelector(".nav-foot")?.getBoundingClientRect();
+    if (foot && foot.height && foot.top < bottom && foot.bottom > top) bottom = Math.min(bottom, foot.top);
+    const r = el.getBoundingClientRect();
+    const margin = 24;
+    if (r.top >= top + margin && r.bottom <= bottom - margin) return;
+    // Put the field about a third of the way down the space that is actually visible.
+    const delta = r.top - (top + Math.max(margin, (bottom - top - r.height) / 3));
+    const tree = el.closest<HTMLElement>(".tree");
+    if (tree && tree.scrollHeight > tree.clientHeight && getComputedStyle(tree).overflowY !== "visible") tree.scrollTop += delta;
+    else window.scrollBy(0, delta);
+  };
+  const stop = () => {
+    clearTimeout(timer);
+    vv.removeEventListener("resize", fit);
+    vv.removeEventListener("scroll", onScroll);
+  };
+  // iOS scrolls the focused field itself while the keyboard slides up; correct after it settles.
+  let settle = 0;
+  const onScroll = () => {
+    clearTimeout(settle);
+    settle = window.setTimeout(fit, 120);
+  };
+  vv.addEventListener("resize", fit);
+  vv.addEventListener("scroll", onScroll);
+  const timer = window.setTimeout(stop, 1500);
+  requestAnimationFrame(fit);
+  window.setTimeout(fit, 400);
 }
 
 function iconButton(name: string, title: string, fn: () => Promise<unknown> | void) {
