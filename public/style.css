@@ -495,24 +495,169 @@ button.icon svg {
   height: 13px;
 }
 
+/* bottom bar: three equal actions in one row */
 .nav-foot {
   flex: none;
-  padding: 10px 16px 16px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 8px 10px 12px;
   border-top: 1px solid var(--line);
-  font-size: 12.5px;
+  background: var(--bg0);
+  font-size: 12px;
+}
+
+.nav-foot button.link {
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 7px 2px 6px;
+  border-radius: 7px;
+  color: var(--fg3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nav-foot button.link:hover {
+  background: var(--bg1);
+  color: var(--fg0);
 }
 
 .nav-foot svg {
-  width: 13px !important;
-  height: 13px !important;
+  width: 16px !important;
+  height: 16px !important;
 }
 
 .nav-foot .quick svg {
   color: var(--orange-b);
+}
+
+/* ───────── inline confirmations, pickers and notices (no browser dialogs) ───────── */
+
+.inline-confirm {
+  margin: 6px 0 8px;
+  padding: 10px 12px;
+  background: var(--bg0h);
+  border-radius: 9px;
+  box-shadow: 0 0 0 1px var(--line), inset 3px 0 0 var(--red);
+  font-size: 13px;
+  white-space: normal;
+}
+
+.inline-confirm p {
+  margin: 0 0 8px;
+  color: var(--fg);
+}
+
+.confirm-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+button.danger-btn {
+  background: var(--red);
+  color: var(--on-accent);
+  font-weight: 600;
+  padding: 5px 14px;
+}
+
+button.danger-btn:hover {
+  background: var(--orange);
+}
+
+.form-err {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  color: var(--red);
+}
+
+/* in the tree the panels sit under their row, inset like children */
+.tree .filing,
+.tree .inline-confirm {
+  margin: 4px 0 8px 18px;
+  font-size: 12.5px;
+}
+
+.tree .filing-row {
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.tree .filing-row input {
+  flex-basis: 100%;
+  font-size: 13px;
+}
+
+/* under the note's top bar */
+.bar-panel {
+  padding: 0 40px;
+}
+
+.bar-panel:empty {
+  display: none;
+}
+
+.bar-panel > * {
+  max-width: 520px;
+  margin: 0 0 8px auto;
+}
+
+.bar button.link.on {
+  color: var(--blue);
+}
+
+.bar button.link.danger.on {
+  color: var(--red);
+}
+
+.notice {
+  position: fixed;
+  left: 50%;
+  bottom: calc(22px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 9px 10px 9px 16px;
+  border-radius: 10px;
+  background: var(--fg0);
+  color: var(--bg0h);
+  font-size: 13px;
+  box-shadow: var(--shadow);
+}
+
+.notice[hidden] {
+  display: none;
+}
+
+.notice[data-tone="err"] {
+  box-shadow: var(--shadow), inset 3px 0 0 var(--red);
+}
+
+.notice-msg {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.notice button.primary {
+  background: var(--bg0h);
+  color: var(--fg0);
+  padding: 4px 12px;
+}
+
+.notice button.icon {
+  color: var(--bg3);
+}
+
+.notice button.icon:hover {
+  background: none;
+  color: var(--bg0h);
 }
 
 /* ───────── the note ───────── */
@@ -1783,12 +1928,38 @@ button.pill svg {
     font-size: 16px;
   }
 
+  /* stays pinned to the bottom of the screen while the tree scrolls */
   .nav-foot {
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: 4px 18px;
-    padding: 12px 20px 110px;
-    font-size: 14px;
+    position: sticky;
+    bottom: 0;
+    z-index: 4;
+    padding: 6px max(12px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    font-size: 13px;
+  }
+
+  .nav-foot button.link {
+    min-height: 52px;
+  }
+
+  .nav-foot svg {
+    width: 20px !important;
+    height: 20px !important;
+  }
+
+  .bar-panel {
+    padding: 0 14px;
+  }
+
+  .bar-panel > * {
+    max-width: none;
+  }
+
+  .confirm-row button {
+    min-height: 38px;
+  }
+
+  .notice {
+    bottom: calc(88px + env(safe-area-inset-bottom));
   }
 
   .bar {
@@ -1967,6 +2138,8 @@ button.pill svg {
     stroke-width: 2;
   }
 
+  /* the bottom bar already has Quick note on the home screen */
+  body[data-view="home"] .zap,
   body[data-view="inbox"] .zap,
   body.searching .zap {
     display: none;

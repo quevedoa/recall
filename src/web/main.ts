@@ -50,6 +50,12 @@ type Editing =
   | { kind: "new-folder"; parentId: number | null }
   | { kind: "new-note"; parentId: number | null };
 
+/** An inline panel open under a tree row: picking a destination, or confirming a delete. */
+type TreePanel =
+  | { kind: "move-folder"; id: number }
+  | { kind: "move-note"; id: number }
+  | { kind: "delete-folder"; id: number; contents?: { folders: number; notes: number } };
+
 interface DragItem {
   type: "folder" | "note";
   id: number;
@@ -78,6 +84,11 @@ const state = {
   filingFocus: false,
   /** Phones: the tree row whose action strip is open ("f<id>" or "n<id>"). */
   rowMenu: null as string | null,
+  panel: null as TreePanel | null,
+  panelDraft: "",
+  panelError: "",
+  /** The Inbox quick note whose delete is waiting for confirmation. */
+  confirmDeleteQuick: null as number | null,
   drag: null as DragItem | null,
   /** The tree changed during a drag; redraw once it ends. */
   sidebarStale: false,
@@ -104,12 +115,50 @@ function saveCollapsed() {
   } catch {}
 }
 
+function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
 async function act(fn: () => Promise<unknown>) {
   try {
     await fn();
   } catch (e) {
-    alert(e instanceof Error ? e.message : String(e));
+    notice(errorText(e), { tone: "err" });
   }
+}
+
+let noticeTimer: number | undefined;
+
+/** A non-blocking message at the bottom of the screen, optionally with action buttons. Used instead of browser dialogs. */
+function notice(message: string, opts: { tone?: "err" | "info"; actions?: [label: string, fn: () => unknown, cls?: string][] } = {}) {
+  const el = $("notice");
+  window.clearTimeout(noticeTimer);
+  const close = () => {
+    window.clearTimeout(noticeTimer);
+    el.hidden = true;
+    el.replaceChildren();
+  };
+  el.dataset.tone = opts.tone ?? "info";
+  el.replaceChildren(
+    h("span", { class: "notice-msg" }, message),
+    ...(opts.actions ?? []).map(([label, fn, cls]) =>
+      h(
+        "button",
+        {
+          class: cls ?? "link",
+          onclick: () => {
+            close();
+            fn();
+          },
+        },
+        label,
+      ),
+    ),
+    h("button", { class: "icon notice-x", title: "Dismiss", "aria-label": "Dismiss", onclick: close }, icon("x")),
+  );
+  el.hidden = false;
+  // Messages with choices stay until answered; plain ones fade on their own.
+  if (!opts.actions?.length) noticeTimer = window.setTimeout(close, opts.tone === "err" ? 8000 : 4000);
 }
 
 function route(): { view: "home" } | { view: "inbox" } | { view: "note"; id: number } {
@@ -147,16 +196,111 @@ async function loadInbox() {
   if (route().view === "inbox") renderInboxList();
 }
 
-function folderOptionsHint(): string {
-  return state.tree.folders.map((f) => folderPath(state.tree, f.id)).sort().join("\n");
+interface PickerOptions {
+  label: string;
+  draft: string;
+  error: string;
+  /** A folder that can't be the destination, nor anything inside it (when moving that folder). */
+  exclude?: number;
+  onDraft(value: string): void;
+  onError(message: string): void;
+  pick(folderId: number | null): Promise<unknown>;
+  cancel(): void;
 }
 
-function askFolder(message: string, initial: string): number | null | undefined {
-  const input = prompt(`${message}\n(empty = top level)\n\n${folderOptionsHint()}`, initial);
-  if (input === null) return undefined;
-  const id = findFolderByPath(state.tree, input);
-  if (id === undefined) alert(`No folder "${input}"`);
-  return id;
+let pickerSeq = 0;
+
+/** Inline "move into folder" field with the tree's folder paths as suggestions. Empty or "/" means the top level. */
+function folderPicker(o: PickerOptions): HTMLElement {
+  const listId = `folder-options-${++pickerSeq}`;
+  const paths = state.tree.folders
+    .filter((f) => o.exclude === undefined || !isWithin(f.id, o.exclude))
+    .map((f) => folderPath(state.tree, f.id))
+    .sort();
+  const err = h("p", { class: "form-err" }, o.error);
+  err.hidden = !o.error;
+  let busy = false;
+  const fail = (message: string) => {
+    o.onError(message);
+    err.textContent = message;
+    err.hidden = false;
+  };
+  const submit = async () => {
+    if (busy) return;
+    const value = input.value.trim();
+    const id = findFolderByPath(state.tree, value);
+    if (id === undefined) return fail(`No folder "${value}"`);
+    if (o.exclude !== undefined && id !== null && isWithin(id, o.exclude)) return fail("A folder can't go inside itself");
+    busy = true;
+    try {
+      await o.pick(id);
+    } catch (e) {
+      fail(errorText(e));
+    } finally {
+      busy = false;
+    }
+  };
+  const input = h("input", {
+    class: "inline-name",
+    value: o.draft,
+    list: listId,
+    placeholder: "Folder path (empty = top level)",
+    "aria-label": o.label,
+    spellcheck: "false",
+    autocomplete: "off",
+    oninput: () => o.onDraft(input.value),
+    onkeydown: (e: KeyboardEvent) => {
+      e.stopPropagation();
+      if (e.key === "Enter") {
+        e.preventDefault();
+        submit();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        o.cancel();
+      }
+    },
+  });
+  return h(
+    "div",
+    { class: "filing picker", onclick: (e: Event) => e.stopPropagation() },
+    h("label", { class: "filing-label" }, o.label),
+    h("div", { class: "filing-row" }, input, h("button", { class: "primary", onclick: submit }, "Move"), h("button", { class: "link", onclick: o.cancel }, "Cancel")),
+    err,
+    h("datalist", { id: listId }, h("option", { value: "/", label: "Top level" }), ...paths.map((p) => h("option", { value: p }))),
+  );
+}
+
+/** Inline "are you sure?" panel with a destructive button and Cancel. Esc cancels. */
+function confirmPanel(message: Child, confirmLabel: string, onConfirm: () => Promise<unknown>, cancel: () => void): HTMLElement {
+  const yes: HTMLButtonElement = h(
+    "button",
+    {
+      class: "danger-btn",
+      onclick: async () => {
+        yes.disabled = true;
+        await act(onConfirm);
+        yes.disabled = false;
+      },
+    },
+    confirmLabel,
+  );
+  return h(
+    "div",
+    {
+      class: "inline-confirm",
+      role: "group",
+      onclick: (e: Event) => e.stopPropagation(),
+      onkeydown: (e: KeyboardEvent) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          cancel();
+        }
+      },
+    },
+    h("p", {}, message),
+    h("div", { class: "confirm-row" }, yes, h("button", { class: "link", onclick: cancel }, "Cancel")),
+  );
 }
 
 /* ───────── sidebar ───────── */
@@ -170,7 +314,7 @@ function renderSidebar() {
   const r = route();
   const sidebar = $("sidebar");
   const scroll = sidebar.querySelector(".tree")?.scrollTop ?? 0;
-  const prevInput = sidebar.querySelector<HTMLInputElement>("input.rename");
+  const prevInput = sidebar.querySelector<HTMLInputElement>("input.rename, input.inline-name");
   const hadFocus = !!prevInput && document.activeElement === prevInput;
   const selection = prevInput ? ([prevInput.selectionStart, prevInput.selectionEnd] as const) : null;
   const tree = h(
@@ -228,7 +372,7 @@ function renderSidebar() {
   );
   rerendering = false;
   tree.scrollTop = scroll;
-  const input = sidebar.querySelector<HTMLInputElement>("input.rename");
+  const input = sidebar.querySelector<HTMLInputElement>("input.rename, input.inline-name");
   if (input && (hadFocus || state.editFocus)) {
     input.focus();
     if (hadFocus && selection) input.setSelectionRange(selection[0], selection[1]);
@@ -301,11 +445,52 @@ function isWithin(id: number, ancestor: number): boolean {
 }
 
 function startEditing(editing: Editing, draft = "") {
+  state.panel = null;
   state.editing = editing;
   state.draft = draft;
   state.editFocus = true;
   if ((editing.kind === "new-folder" || editing.kind === "new-note") && editing.parentId !== null && state.collapsed.delete(editing.parentId)) saveCollapsed();
   renderSidebar();
+}
+
+function openPanel(panel: TreePanel, draft = "") {
+  state.editing = null;
+  state.panel = panel;
+  state.panelDraft = draft;
+  state.panelError = "";
+  state.editFocus = panel.kind !== "delete-folder";
+  renderSidebar();
+}
+
+function closePanel() {
+  state.panel = null;
+  renderSidebar();
+}
+
+function panelFor(kind: TreePanel["kind"], id: number): boolean {
+  return state.panel?.kind === kind && state.panel.id === id;
+}
+
+/** The move field shown under a tree row. */
+function treePicker(label: string, exclude: number | undefined, move: (folderId: number | null) => Promise<unknown>): HTMLElement {
+  return folderPicker({
+    label,
+    draft: state.panelDraft,
+    error: state.panelError,
+    exclude,
+    onDraft: (v) => (state.panelDraft = v),
+    onError: (m) => {
+      state.panelError = m;
+      state.editFocus = true;
+      renderSidebar();
+    },
+    pick: async (folderId) => {
+      await move(folderId);
+      state.panel = null;
+      renderSidebar();
+    },
+    cancel: closePanel,
+  });
 }
 
 function editingMatches(kind: Editing["kind"], key: number | null): boolean {
@@ -552,8 +737,8 @@ function renderFolder(parentId: number | null): HTMLElement {
           iconButton("plus", "New note here", () => startEditing({ kind: "new-note", parentId: f.id })),
           iconButton("folder-plus", "New subfolder", () => startEditing({ kind: "new-folder", parentId: f.id })),
           iconButton("pen", "Rename folder", () => startEditing({ kind: "rename-folder", id: f.id }, f.name)),
-          iconButton("move", "Move folder", () => moveFolder(f)),
-          iconButton("trash", "Delete folder", () => deleteFolder(f)),
+          iconButton("move", "Move folder", () => openPanel({ kind: "move-folder", id: f.id }, folderPath(state.tree, f.parentId))),
+          iconButton("trash", "Delete folder", () => openPanel({ kind: "delete-folder", id: f.id })),
         ),
       !renaming && moreButton(`f${f.id}`),
     );
@@ -565,10 +750,11 @@ function renderFolder(parentId: number | null): HTMLElement {
         ["plus", "Note", () => startEditing({ kind: "new-note", parentId: f.id })],
         ["folder-plus", "Subfolder", () => startEditing({ kind: "new-folder", parentId: f.id })],
         ["pen", "Rename", () => startEditing({ kind: "rename-folder", id: f.id }, f.name)],
-        ["move", "Move", () => moveFolder(f)],
-        ["trash", "Delete", () => deleteFolder(f), "danger"],
+        ["move", "Move", () => openPanel({ kind: "move-folder", id: f.id }, folderPath(state.tree, f.parentId))],
+        ["trash", "Delete", () => openPanel({ kind: "delete-folder", id: f.id }), "danger"],
       );
-    box.append(h("div", { class: `node${open ? " open" : ""}` }, row, strip, open && (count > 0 || hasDraft) && renderFolder(f.id)));
+    const panel = !renaming && folderPanel(f);
+    box.append(h("div", { class: `node${open ? " open" : ""}` }, row, strip, panel, open && (count > 0 || hasDraft) && renderFolder(f.id)));
   }
   if (editingMatches("new-folder", parentId)) box.append(draftRow("folder", parentId));
   if (editingMatches("new-note", parentId)) box.append(draftRow("note", parentId));
@@ -601,7 +787,12 @@ function renderFolder(parentId: number | null): HTMLElement {
       },
       icon("note", "t"),
       h("span", { class: "nm" }, n.title),
-      h("span", { class: "actions" }, iconButton("pen", "Rename note", () => startEditing({ kind: "rename-note", id: n.id }, n.title))),
+      h(
+        "span",
+        { class: "actions" },
+        iconButton("pen", "Rename note", () => startEditing({ kind: "rename-note", id: n.id }, n.title)),
+        iconButton("move", "Move note", () => openPanel({ kind: "move-note", id: n.id }, folderPath(state.tree, n.folderId))),
+      ),
       moreButton(`n${n.id}`),
     );
     dragSource(row, { type: "note", id: n.id });
@@ -610,8 +801,15 @@ function renderFolder(parentId: number | null): HTMLElement {
       box.append(
         rowStrip(
           ["pen", "Rename", () => startEditing({ kind: "rename-note", id: n.id }, n.title)],
-          ["move", "Move", () => moveNoteByPath(n.id, n.folderId)],
+          ["move", "Move", () => openPanel({ kind: "move-note", id: n.id }, folderPath(state.tree, n.folderId))],
         ),
+      );
+    }
+    if (panelFor("move-note", n.id)) {
+      box.append(
+        treePicker(`Move "${n.title}" into`, undefined, async (folderId) => {
+          if (folderId !== n.folderId) await moveNoteTo(n.id, folderId);
+        }),
       );
     }
   }
@@ -635,29 +833,45 @@ async function newFolder(parentId: number | null, name: string) {
   await loadTree();
 }
 
-async function moveNoteByPath(id: number, folderId: number | null) {
-  const target = askFolder("Move note into folder", folderPath(state.tree, folderId));
-  if (target === undefined || target === folderId) return;
-  await moveNoteTo(id, target);
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
-async function moveFolder(f: TreeFolder) {
-  const parentId = askFolder(`Move "${f.name}" into folder`, folderPath(state.tree, f.parentId));
-  if (parentId === undefined) return;
-  await api.updateFolder(f.id, { parentId });
-  await afterStructureChange();
-}
-
-async function deleteFolder(f: TreeFolder) {
-  if (!confirm(`Delete folder "${f.name}"?`)) return;
-  try {
-    await api.deleteFolder(f.id);
-  } catch (e) {
-    if (!(e instanceof ApiError && e.code === "folder_not_empty")) throw e;
-    const { folders, notes } = e.details as { folders: number; notes: number };
-    if (!confirm(`"${f.name}" contains ${folders} folder(s) and ${notes} note(s). Delete everything inside it?`)) return;
-    await api.deleteFolder(f.id, true);
+/** The move field or delete confirmation open under a folder row, if any. */
+function folderPanel(f: TreeFolder): HTMLElement | null {
+  if (panelFor("move-folder", f.id)) {
+    return treePicker(`Move "${f.name}" into`, f.id, async (parentId) => {
+      if (parentId === f.parentId) return;
+      await api.updateFolder(f.id, { parentId });
+      await afterStructureChange();
+    });
   }
+  const p = state.panel;
+  if (p?.kind === "delete-folder" && p.id === f.id) {
+    const c = p.contents;
+    return c
+      ? confirmPanel(
+          `"${f.name}" contains ${plural(c.folders, "folder")} and ${plural(c.notes, "note")}. Delete everything inside it?`,
+          "Delete everything",
+          () => deleteFolder(f, true),
+          closePanel,
+        )
+      : confirmPanel(`Delete folder "${f.name}"?`, "Delete", () => deleteFolder(f, false), closePanel);
+  }
+  return null;
+}
+
+async function deleteFolder(f: TreeFolder, force: boolean) {
+  try {
+    await api.deleteFolder(f.id, force);
+  } catch (e) {
+    if (force || !(e instanceof ApiError && e.code === "folder_not_empty")) throw e;
+    // Not empty: ask again, in place, with what would be lost.
+    state.panel = { kind: "delete-folder", id: f.id, contents: e.details as { folders: number; notes: number } };
+    renderSidebar();
+    return;
+  }
+  state.panel = null;
   await afterStructureChange();
 }
 
@@ -779,7 +993,7 @@ async function renderNote(id: number) {
     timer: undefined,
     setStatus: (t) => {
       saveStatus.textContent = t;
-      saveStatus.dataset.state = t === "Saved" || t === "Renamed" ? "ok" : t.startsWith("Save failed") ? "err" : t === "Unsaved" || t === "Saving…" ? "busy" : "info";
+      saveStatus.dataset.state = t === "Saved" || t === "Renamed" || t === "Moved" ? "ok" : t.startsWith("Save failed") ? "err" : t === "Unsaved" || t === "Saving…" ? "busy" : "info";
     },
     refresh() {
       const folder = folderPath(state.tree, c.note.folderId);
@@ -824,26 +1038,73 @@ async function renderNote(id: number) {
   title.addEventListener("change", commitTitle);
   title.addEventListener("keydown", (e) => e.key === "Enter" && title.blur());
 
-  const move = () =>
-    act(async () => {
-      const folderId = askFolder("Move note into folder", folderPath(state.tree, c.note.folderId));
-      if (folderId === undefined || folderId === c.note.folderId) return;
-      await flush(c);
-      c.note = await api.saveNote(c.note.id, { version: c.note.version, folderId });
-      await loadTree();
-      c.refresh();
-    });
+  // Move and Delete open an inline panel under the bar instead of a browser dialog; clicking the same button again closes it.
+  const panel = h("div", { class: "bar-panel" });
+  let panelKind: "move" | "delete" | null = null;
+  const closeBarPanel = () => {
+    panelKind = null;
+    panel.replaceChildren();
+    moveBtn.classList.remove("on");
+    deleteBtn.classList.remove("on");
+  };
+  const openBarPanel = (kind: "move" | "delete", content: HTMLElement) => {
+    closeBarPanel();
+    panelKind = kind;
+    panel.replaceChildren(content);
+    (kind === "move" ? moveBtn : deleteBtn).classList.add("on");
+  };
 
-  const remove = () =>
-    act(async () => {
-      if (!confirm(`Delete "${c.note.title}"?`)) return;
-      window.clearTimeout(c.timer);
-      c.dirty = false;
-      await api.deleteNote(c.note.id);
-      await leaveNote();
-      await loadTree();
-      location.hash = "#/";
-    });
+  const move = () => {
+    if (panelKind === "move") return closeBarPanel();
+    let draft = folderPath(state.tree, c.note.folderId);
+    openBarPanel(
+      "move",
+      folderPicker({
+        label: "Move note into",
+        draft,
+        error: "",
+        onDraft: (v) => (draft = v),
+        onError: () => {},
+        pick: async (folderId) => {
+          if (folderId !== c.note.folderId) {
+            await flush(c);
+            c.note = await api.saveNote(c.note.id, { version: c.note.version, folderId });
+            await loadTree();
+            c.refresh();
+            c.setStatus("Moved");
+          }
+          closeBarPanel();
+        },
+        cancel: closeBarPanel,
+      }),
+    );
+    const input = panel.querySelector("input")!;
+    input.focus();
+    input.select();
+  };
+
+  const remove = () => {
+    if (panelKind === "delete") return closeBarPanel();
+    openBarPanel(
+      "delete",
+      confirmPanel(
+        `Delete "${c.note.title}"? This can't be undone.`,
+        "Delete note",
+        async () => {
+          window.clearTimeout(c.timer);
+          c.dirty = false;
+          await api.deleteNote(c.note.id);
+          await leaveNote();
+          await loadTree();
+          location.hash = "#/";
+        },
+        closeBarPanel,
+      ),
+    );
+    panel.querySelector<HTMLButtonElement>(".confirm-row .link")!.focus();
+  };
+  const moveBtn = h("button", { class: "link", onclick: move }, icon("move"), h("span", {}, "Move"));
+  const deleteBtn = h("button", { class: "link danger", onclick: remove }, icon("trash"), h("span", {}, "Delete"));
 
   setView(
     [
@@ -854,9 +1115,10 @@ async function renderNote(id: number) {
         crumbs,
         h("span", { class: "sp" }),
         saveStatus,
-        h("button", { class: "link", onclick: move }, icon("move"), h("span", {}, "Move")),
-        h("button", { class: "link danger", onclick: remove }, icon("trash"), h("span", {}, "Delete")),
+        moveBtn,
+        deleteBtn,
       ),
+      panel,
       h(
         "div",
         { class: "doc" },
@@ -979,6 +1241,7 @@ function renderInboxList() {
       const actionable = q.suggestion && q.suggestion.action !== "none" && q.status === "inbox";
       const pending = !q.suggestion && q.status === "inbox" && state.status.triage;
       const filing = state.filing?.id === q.id ? state.filing.mode : null;
+      const confirmingDelete = state.confirmDeleteQuick === q.id;
       const done = async (fn: () => Promise<unknown>) => {
         await fn();
         await Promise.all([loadInbox(), loadTree()]);
@@ -989,6 +1252,19 @@ function renderInboxList() {
         h("article", { class: "markdown", html: renderMarkdown(q.body) }),
         h("p", { class: `suggestion${actionable ? " has" : ""}${pending ? " pending" : ""}` }, icon(actionable ? "spark" : "bolt"), h("span", {}, suggestionText(q))),
         filing && filingForm(q, filing, done),
+        confirmingDelete &&
+          confirmPanel(
+            "Delete this quick note?",
+            "Delete",
+            async () => {
+              state.confirmDeleteQuick = null;
+              await done(() => api.deleteNote(q.id));
+            },
+            () => {
+              state.confirmDeleteQuick = null;
+              renderInboxList();
+            },
+          ),
         h(
           "div",
           { class: "q-foot" },
@@ -1000,11 +1276,11 @@ function renderInboxList() {
           h(
             "button",
             {
-              class: "link danger",
-              onclick: () =>
-                act(async () => {
-                  if (confirm("Delete this quick note?")) await done(() => api.deleteNote(q.id));
-                }),
+              class: `link danger${confirmingDelete ? " on" : ""}`,
+              onclick: () => {
+                state.confirmDeleteQuick = confirmingDelete ? null : q.id;
+                renderInboxList();
+              },
             },
             "Delete",
           ),
@@ -1087,6 +1363,8 @@ async function render() {
   const r = route();
   document.body.dataset.view = r.view;
   state.rowMenu = null;
+  state.panel = null;
+  state.confirmDeleteQuick = null;
   renderSidebar();
   if (r.view === "note") await renderNote(r.id);
   else if (r.view === "inbox") await renderInbox();
@@ -1324,14 +1602,13 @@ function openWikiLink(target: string) {
     location.hash = `#/note/${found.id}`;
     return;
   }
-  if (!confirm(`"${target}" does not exist yet. Create it?`)) return;
   const { folderPath: fp, title } = splitNotePath(target);
   const folderId = target.trim().startsWith("/") ? null : fp ? findFolderByPath(state.tree, fp) : fromFolder;
   if (folderId === undefined) {
-    alert(`No folder "${fp}"`);
+    notice(`"${target}" does not exist, and there is no folder "${fp}" to create it in.`, { tone: "err" });
     return;
   }
-  act(() => newNote(folderId, title));
+  notice(`"${target}" does not exist yet.`, { actions: [["Create it", () => act(() => newNote(folderId, title)), "primary"]] });
 }
 
 async function refreshAll() {
