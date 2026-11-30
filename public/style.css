@@ -2246,11 +2246,13 @@ button.pill svg {
 
 /* Outdent / Indent bar on top of the on-screen keyboard while writing (touch screens only) */
 .keybar {
+  /* Placed at the top of the keyboard by indent.ts with a transform. */
   position: fixed;
   left: 0;
   right: 0;
-  bottom: 0;
+  top: 0;
   z-index: 50;
+  will-change: transform;
   display: flex;
   gap: 8px;
   padding: 6px 10px;
