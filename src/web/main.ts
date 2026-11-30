@@ -75,7 +75,8 @@ const state = {
   tree: { folders: [], notes: [] } as Tree,
   inbox: [] as QuickNote[],
   status: { ask: false, triage: false, embeddingModel: "" } as Status,
-  collapsed: new Set<number>(loadCollapsed()),
+  /** Folders the user has opened; every other folder starts collapsed. */
+  expanded: new Set<number>(loadExpanded()),
   /** The tree row whose name is being typed inline, if any. */
   editing: null as Editing | null,
   draft: "",
@@ -103,17 +104,24 @@ let current: OpenNote | null = null;
 let askController: AbortController | null = null;
 let searchController: AbortController | null = null;
 
-function loadCollapsed(): number[] {
+function loadExpanded(): number[] {
   try {
-    return JSON.parse(localStorage.getItem("collapsed") ?? "[]");
+    return JSON.parse(localStorage.getItem("expanded") ?? "[]");
   } catch {
     return [];
   }
 }
 
-function saveCollapsed() {
+function expand(id: number) {
+  if (state.expanded.has(id)) return;
+  state.expanded.add(id);
+  saveExpanded();
+}
+
+function saveExpanded() {
   try {
-    localStorage.setItem("collapsed", JSON.stringify([...state.collapsed]));
+    localStorage.removeItem("collapsed");
+    localStorage.setItem("expanded", JSON.stringify([...state.expanded]));
   } catch {}
 }
 
@@ -521,7 +529,7 @@ function startEditing(editing: Editing, draft = "") {
   state.editing = editing;
   state.draft = draft;
   state.editFocus = true;
-  if ((editing.kind === "new-folder" || editing.kind === "new-note") && editing.parentId !== null && state.collapsed.delete(editing.parentId)) saveCollapsed();
+  if ((editing.kind === "new-folder" || editing.kind === "new-note") && editing.parentId !== null) expand(editing.parentId);
   renderSidebar();
 }
 
@@ -715,7 +723,7 @@ function dropAction(e: DragEvent): DropAction | null {
 }
 
 async function performDrop(item: DragItem, a: DropAction) {
-  if (a.into !== null && state.collapsed.delete(a.into)) saveCollapsed();
+  if (a.into !== null) expand(a.into);
   if (item.type === "note") await moveNoteTo(item.id, a.into);
   else await placeFolder(item.id, a.into, a.place);
 }
@@ -762,14 +770,14 @@ function renderFolder(parentId: number | null): HTMLElement {
   const r = route();
   const box = h("div", { class: parentId === null ? "root" : "kids" });
   for (const f of state.tree.folders.filter((x) => x.parentId === parentId)) {
-    const open = !state.collapsed.has(f.id);
+    const open = state.expanded.has(f.id);
     const count = state.tree.folders.filter((x) => x.parentId === f.id).length + state.tree.notes.filter((x) => x.folderId === f.id).length;
     const hasDraft = editingMatches("new-folder", f.id) || editingMatches("new-note", f.id);
     const renaming = editingMatches("rename-folder", f.id);
     const toggle = () => {
-      if (open) state.collapsed.add(f.id);
-      else state.collapsed.delete(f.id);
-      saveCollapsed();
+      if (open) state.expanded.delete(f.id);
+      else state.expanded.add(f.id);
+      saveExpanded();
       renderSidebar();
     };
     const row = h(
@@ -911,7 +919,7 @@ async function newNote(folderId: number | null, title: string) {
 
 async function newFolder(parentId: number | null, name: string) {
   await api.createFolder(name, parentId);
-  if (parentId !== null) state.collapsed.delete(parentId);
+  if (parentId !== null) expand(parentId);
   await loadTree();
 }
 
