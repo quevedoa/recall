@@ -1086,7 +1086,7 @@ async function renderNote(id: number) {
         window.clearTimeout(c.timer);
         c.timer = window.setTimeout(() => flush(c), 1000);
       },
-      { onWikiLink: openWikiLink, linkSuggestions, placeholder: "Start writing… link other notes with [[Title]]", editable: noteMode.editing },
+      { onWikiLink: openWikiLink, wikiHref, linkSuggestions, placeholder: "Start writing… link other notes with [[Title]]", editable: noteMode.editing },
     ),
     dirty: false,
     saving: null,
@@ -1771,6 +1771,8 @@ function setupSearch() {
 function setupWikiLinks() {
   document.addEventListener("click", (e) => {
     if (e.defaultPrevented || e.button !== 0) return;
+    // Cmd/Ctrl-click on a real external link: leave it to the browser, which opens it in a background tab.
+    const modified = (e.metaKey || e.ctrlKey) && isDesktop();
     const wiki = (e.target as Element).closest?.('a[href^="#wiki/"]');
     if (wiki) {
       e.preventDefault();
@@ -1781,6 +1783,7 @@ function setupWikiLinks() {
     const ext = (e.target as Element).closest?.("a[href]");
     const href = ext?.getAttribute("href") ?? "";
     if (/^(https?:|mailto:)/i.test(href)) {
+      if (modified || (ext as Element).classList.contains("cm-md-linkpad")) return;
       e.preventDefault();
       openExternal(href);
     }
@@ -1800,6 +1803,11 @@ function linkSuggestions(query: string): LinkSuggestion[] {
     detail: folderPath(state.tree, n.folderId).split("/").join(" › ") || "Top level",
     insert: linkTextFor(state.tree, n, fromFolder),
   }));
+}
+
+function wikiHref(target: string): string | null {
+  const found = resolveLink(state.tree, target, current?.note.folderId ?? null);
+  return found ? new URL(`#/note/${found.id}`, location.href).href : null;
 }
 
 function openWikiLink(target: string) {

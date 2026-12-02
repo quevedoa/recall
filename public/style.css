@@ -2243,3 +2243,16 @@ button.pill svg {
     text-overflow: ellipsis;
   }
 }
+
+/* Cmd/Ctrl held over a link in the editor: a real link under the pointer, so the click opens a background tab. */
+.cm-md-linkpad {
+  position: fixed;
+  z-index: 50;
+  width: 24px;
+  height: 24px;
+  cursor: pointer;
+}
+
+.cm-md-linkpad[hidden] {
+  display: none;
+}

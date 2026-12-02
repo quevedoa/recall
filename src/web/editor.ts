@@ -20,6 +20,8 @@ export interface Editor {
 export interface EditorOptions {
   /** Called when a rendered [[wiki link]] is clicked. */
   onWikiLink(target: string): void;
+  /** The app URL of the note a [[wiki link]] points to, for opening it in a background tab; null if it does not exist. */
+  wikiHref?(target: string): string | null;
   /** Notes to offer while typing inside [[…]], best match first. */
   linkSuggestions(query: string): LinkSuggestion[];
   placeholder?: string;
@@ -351,6 +353,87 @@ function clickHandlers(opts: EditorOptions) {
   });
 }
 
+/* ───────── Cmd/Ctrl-click: open a link in a background tab ───────── */
+
+/*
+ * Browsers bring tabs opened from script (window.open) to the front; only a trusted modifier-click on a real <a>
+ * opens one in the background. Links in the editor are styled text inside contenteditable, where browsers do not
+ * follow them. So while Cmd (Ctrl elsewhere) is held over a link, a small transparent <a> sits under the pointer,
+ * and the click lands on it and gets the browser's own new-tab behaviour.
+ */
+function backgroundLinks(opts: EditorOptions) {
+  return ViewPlugin.fromClass(
+    class {
+      anchor: HTMLAnchorElement;
+      x = -1;
+      y = -1;
+      constructor(readonly view: EditorView) {
+        const a = document.createElement("a");
+        a.className = "cm-md-linkpad";
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.hidden = true;
+        // Keep the editor focused (and its cursor where it was) while clicking through.
+        a.addEventListener("mousedown", (e) => e.preventDefault());
+        a.addEventListener("click", (e) => {
+          // A plain click here (Cmd released mid-press) should not leave the app.
+          if (!(e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            this.hide();
+          }
+        });
+        document.body.append(a);
+        this.anchor = a;
+        window.addEventListener("mousemove", this.move, true);
+        window.addEventListener("keydown", this.key, true);
+        window.addEventListener("keyup", this.key, true);
+        window.addEventListener("scroll", this.hide, true);
+        window.addEventListener("blur", this.hide);
+      }
+      move = (e: MouseEvent) => {
+        this.x = e.clientX;
+        this.y = e.clientY;
+        this.sync(e.metaKey || e.ctrlKey);
+      };
+      key = (e: KeyboardEvent) => {
+        if (e.key === "Meta" || e.key === "Control") this.sync(e.type === "keydown");
+      };
+      hide = () => {
+        this.anchor.hidden = true;
+      };
+      /** The link under the pointer, if it is in this editor. */
+      hrefUnder(): string | null {
+        const under = document.elementsFromPoint(this.x, this.y).find((el) => el !== this.anchor);
+        if (!under || !this.view.dom.contains(under)) return null;
+        const wiki = under.closest("[data-wiki]");
+        if (wiki) return opts.wikiHref?.(wiki.getAttribute("data-wiki")!) ?? null;
+        const href = under.closest("[data-href]")?.getAttribute("data-href");
+        if (href) return href;
+        // On the line being edited links show as raw markdown, so look the position up instead.
+        const pos = this.view.posAtCoords({ x: this.x, y: this.y });
+        return pos === null ? null : hrefAt(this.view.state, pos);
+      }
+      sync(modifier: boolean) {
+        const href = modifier && this.x >= 0 && isDesktop() ? this.hrefUnder() : null;
+        if (!href) return this.hide();
+        this.anchor.href = href;
+        this.anchor.title = href;
+        this.anchor.style.left = `${this.x - 12}px`;
+        this.anchor.style.top = `${this.y - 12}px`;
+        this.anchor.hidden = false;
+      }
+      destroy() {
+        window.removeEventListener("mousemove", this.move, true);
+        window.removeEventListener("keydown", this.key, true);
+        window.removeEventListener("keyup", this.key, true);
+        window.removeEventListener("scroll", this.hide, true);
+        window.removeEventListener("blur", this.hide);
+        this.anchor.remove();
+      }
+    },
+  );
+}
+
 /* ───────── Cmd/Ctrl+K: turn the selection into a link, then paste the address ───────── */
 
 /** Keyboard-and-mouse computers only; phones and tablets keep their own editing gestures. */
@@ -540,6 +623,7 @@ export function createEditor(parent: HTMLElement, doc: string, onChange: (text: 
       syntaxHighlighting(highlight),
       livePreview,
       clickHandlers(opts),
+      backgroundLinks(opts),
       mode.of(editability(opts.editable ?? true)),
       // Tab / Shift-Tab nest list items and tasks (and shift plain lines). Press Escape first to Tab out of the editor.
       Prec.high(keymap.of([{ key: "Tab", run: indentLines, shift: outdentLines }, { key: "Mod-k", run: makeLink, preventDefault: true }])),
