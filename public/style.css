@@ -954,12 +954,12 @@ input.title::placeholder {
 .markdown input[type="checkbox"] {
   appearance: none;
   -webkit-appearance: none;
-  width: 15px;
-  height: 15px;
+  width: 20px;
+  height: 20px;
   margin: 0 8px 0 0;
-  vertical-align: -2px;
-  border: 1.5px solid var(--bg3);
-  border-radius: 4px;
+  vertical-align: -4px;
+  border: 1.75px solid var(--bg3);
+  border-radius: 5px;
   display: inline-grid;
   place-items: center;
 }
@@ -971,9 +971,9 @@ input.title::placeholder {
 
 .markdown input[type="checkbox"]:checked::after {
   content: "";
-  width: 8px;
-  height: 4px;
-  border: 2px solid var(--on-accent);
+  width: 10px;
+  height: 5px;
+  border: 2.25px solid var(--on-accent);
   border-top: 0;
   border-right: 0;
   transform: rotate(-45deg) translate(1px, -1px);
