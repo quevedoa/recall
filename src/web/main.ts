@@ -1,6 +1,6 @@
 import { dlog, renderDebug } from "./debug";
 import { api, ApiError, type KeywordHit, type Note, type QuickNote, type Status } from "./api";
-import { createEditor, openExternal, type Editor, type LinkSuggestion } from "./editor";
+import { createEditor, isDesktop, openExternal, type Editor, type LinkSuggestion } from "./editor";
 import { setupIndenting } from "./indent";
 import { renderMarkdown } from "../shared/markdown";
 import { fuzzyFilter } from "../shared/fuzzy";
@@ -1841,11 +1841,32 @@ function setupRefetch() {
   });
 }
 
+/**
+ * Desktop: Option+[ / Option+] step back and forward through the notes you've visited (the browser's own history,
+ * same as its Back/Forward buttons). Matched on the physical key, since Option+[ types “ on a Mac.
+ * Captured before the editor sees it, so it never inserts a character.
+ */
+function setupHistoryKeys() {
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || e.isComposing || !isDesktop()) return;
+      if (e.code !== "BracketLeft" && e.code !== "BracketRight") return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.code === "BracketLeft") history.back();
+      else history.forward();
+    },
+    true,
+  );
+}
+
 async function main() {
   if (renderDebug()) return;
   setupSearch();
   setupWikiLinks();
   setupIndenting();
+  setupHistoryKeys();
   setupRefetch();
   $("zap").addEventListener("click", quickNote);
   window.addEventListener("hashchange", () => {
