@@ -2,7 +2,7 @@ import { EditorView, basicSetup } from "codemirror";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { Decoration, ViewPlugin, WidgetType, keymap, placeholder, type DecorationSet, type ViewUpdate } from "@codemirror/view";
-import { Compartment, EditorState, Prec, type Range } from "@codemirror/state";
+import { Compartment, EditorState, Prec, StateEffect, StateField, type Range } from "@codemirror/state";
 import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
 import type { SyntaxNode } from "@lezer/common";
 import { tags as t } from "@lezer/highlight";
@@ -351,6 +351,70 @@ function clickHandlers(opts: EditorOptions) {
   });
 }
 
+/* ───────── Cmd/Ctrl+K: turn the selection into a link, then paste the address ───────── */
+
+/** Keyboard-and-mouse computers only; phones and tablets keep their own editing gestures. */
+export const isDesktop = () => matchMedia("(hover: hover) and (pointer: fine)").matches;
+
+const setLinkSlot = StateEffect.define<number | null>();
+
+/** Where the address of a link just made with Cmd+K goes (between its empty parentheses), while the cursor waits there. */
+const linkSlot = StateField.define<number | null>({
+  create: () => null,
+  update(pos, tr) {
+    for (const e of tr.effects) if (e.is(setLinkSlot)) return e.value;
+    if (pos === null) return null;
+    const mapped = tr.changes.mapPos(pos);
+    const sel = tr.state.selection.main;
+    return sel.empty && sel.head === mapped ? mapped : null;
+  },
+});
+
+/** Wrap the selection (or the word at the cursor) as [text]() and put the cursor between the parentheses. */
+export function makeLink(view: EditorView): boolean {
+  if (view.state.readOnly || !isDesktop()) return false;
+  const { state } = view;
+  let { from, to } = state.selection.main;
+  if (from === to) {
+    const word = state.wordAt(from);
+    if (word) ({ from, to } = word);
+  }
+  const text = state.sliceDoc(from, to);
+  if (text.includes("\n")) return true;
+  if (!text) {
+    // Nothing to link: start an empty link and let the text be typed first.
+    view.dispatch({ changes: { from, insert: "[]()" }, selection: { anchor: from + 1 }, userEvent: "input" });
+    return true;
+  }
+  const slot = from + text.length + 3;
+  view.dispatch({
+    changes: { from, to, insert: `[${text}]()` },
+    selection: { anchor: slot },
+    effects: setLinkSlot.of(slot),
+    userEvent: "input",
+  });
+  return true;
+}
+
+/** Pasting into the waiting link fills in the address and moves the cursor past it, so typing continues after the link. */
+const linkPaste = EditorView.domEventHandlers({
+  paste(e, view) {
+    const slot = view.state.field(linkSlot, false);
+    const sel = view.state.selection.main;
+    if (slot == null || !sel.empty || sel.head !== slot) return false;
+    const url = e.clipboardData?.getData("text/plain").trim().replace(/\s+/g, "");
+    if (!url) return false;
+    e.preventDefault();
+    view.dispatch({
+      changes: { from: slot, insert: url },
+      selection: { anchor: slot + url.length + 1 },
+      effects: setLinkSlot.of(null),
+      userEvent: "input.paste",
+    });
+    return true;
+  },
+});
+
 /** Open a URL outside the app: in a new tab, or the system's default browser when Recall runs as an installed app. */
 export function openExternal(href: string) {
   window.open(href, "_blank", "noopener,noreferrer");
@@ -478,7 +542,9 @@ export function createEditor(parent: HTMLElement, doc: string, onChange: (text: 
       clickHandlers(opts),
       mode.of(editability(opts.editable ?? true)),
       // Tab / Shift-Tab nest list items and tasks (and shift plain lines). Press Escape first to Tab out of the editor.
-      Prec.high(keymap.of([{ key: "Tab", run: indentLines, shift: outdentLines }])),
+      Prec.high(keymap.of([{ key: "Tab", run: indentLines, shift: outdentLines }, { key: "Mod-k", run: makeLink, preventDefault: true }])),
+      linkSlot,
+      linkPaste,
       placeholder(opts.placeholder ?? "Start writing…"),
       EditorView.lineWrapping,
       EditorView.updateListener.of((u) => {
