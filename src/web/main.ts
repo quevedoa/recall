@@ -1043,6 +1043,16 @@ function setView(main: Child[], aside: Child[] = []) {
   $("app").classList.toggle("with-aside", aside.length > 0);
 }
 
+/** Edit or view mode for notes. One setting for all notes, remembered across visits. */
+const noteMode = {
+  get editing(): boolean {
+    return localStorage.getItem("noteMode") !== "view";
+  },
+  set editing(on: boolean) {
+    localStorage.setItem("noteMode", on ? "edit" : "view");
+  },
+};
+
 async function renderNote(id: number) {
   await leaveNote();
   let note: Note;
@@ -1076,7 +1086,7 @@ async function renderNote(id: number) {
         window.clearTimeout(c.timer);
         c.timer = window.setTimeout(() => flush(c), 1000);
       },
-      { onWikiLink: openWikiLink, linkSuggestions, placeholder: "Start writing… link other notes with [[Title]]" },
+      { onWikiLink: openWikiLink, linkSuggestions, placeholder: "Start writing… link other notes with [[Title]]", editable: noteMode.editing },
     ),
     dirty: false,
     saving: null,
@@ -1193,6 +1203,23 @@ async function renderNote(id: number) {
     );
     panel.querySelector<HTMLButtonElement>(".confirm-row .link")!.focus();
   };
+  // View mode: scroll and tap tasks or links without the cursor or keyboard appearing. The button names the mode it switches to.
+  const modeBtn = h("button", { class: "link mode-btn" });
+  const applyMode = () => {
+    const editing = noteMode.editing;
+    c.editor.setEditable(editing);
+    title.readOnly = !editing;
+    modeBtn.classList.toggle("on", !editing);
+    modeBtn.title = editing ? "Switch to view mode (no accidental edits)" : "Switch to edit mode";
+    modeBtn.setAttribute("aria-label", modeBtn.title);
+    modeBtn.replaceChildren(icon(editing ? "eye" : "pen"), h("span", {}, editing ? "View" : "Edit"));
+  };
+  modeBtn.addEventListener("click", () => {
+    noteMode.editing = !noteMode.editing;
+    if (!noteMode.editing && document.activeElement === title) title.blur();
+    applyMode();
+  });
+  applyMode();
   const moveBtn = h("button", { class: "link", onclick: move }, icon("move"), h("span", {}, "Move"));
   const deleteBtn = h("button", { class: "link danger", onclick: remove }, icon("trash"), h("span", {}, "Delete"));
 
@@ -1205,6 +1232,7 @@ async function renderNote(id: number) {
         crumbs,
         h("span", { class: "sp" }),
         saveStatus,
+        modeBtn,
         moveBtn,
         deleteBtn,
       ),
@@ -1225,7 +1253,7 @@ async function renderNote(id: number) {
   );
   c.refresh();
   // Focusing shows the cursor line as raw markdown, so only do it when there is nothing to render yet.
-  if (!note.body.trim()) c.editor.focus();
+  if (!note.body.trim() && noteMode.editing) c.editor.focus();
 }
 
 function suggestionText(q: QuickNote): string {

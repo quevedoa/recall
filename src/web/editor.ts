@@ -2,7 +2,7 @@ import { EditorView, basicSetup } from "codemirror";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { Decoration, ViewPlugin, WidgetType, keymap, placeholder, type DecorationSet, type ViewUpdate } from "@codemirror/view";
-import { Prec, type EditorState, type Range } from "@codemirror/state";
+import { Compartment, EditorState, Prec, type Range } from "@codemirror/state";
 import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
 import type { SyntaxNode } from "@lezer/common";
 import { tags as t } from "@lezer/highlight";
@@ -12,6 +12,8 @@ export interface Editor {
   get(): string;
   set(text: string): void;
   focus(): void;
+  /** View mode (false) renders the note read-only: no cursor, no keyboard, but tasks and links still respond to taps. */
+  setEditable(on: boolean): void;
   destroy(): void;
 }
 
@@ -21,6 +23,8 @@ export interface EditorOptions {
   /** Notes to offer while typing inside [[…]], best match first. */
   linkSuggestions(query: string): LinkSuggestion[];
   placeholder?: string;
+  /** Start in edit mode (default) or view mode. */
+  editable?: boolean;
 }
 
 export interface LinkSuggestion {
@@ -454,8 +458,13 @@ const highlight = HighlightStyle.define([
   { tag: t.comment, color: "var(--gray)", fontStyle: "italic" },
 ]);
 
+function editability(on: boolean) {
+  return [EditorView.editable.of(on), EditorState.readOnly.of(!on)];
+}
+
 export function createEditor(parent: HTMLElement, doc: string, onChange: (text: string) => void, opts: EditorOptions): Editor {
   let silent = false;
+  const mode = new Compartment();
   const view = new EditorView({
     doc,
     parent,
@@ -467,6 +476,7 @@ export function createEditor(parent: HTMLElement, doc: string, onChange: (text: 
       syntaxHighlighting(highlight),
       livePreview,
       clickHandlers(opts),
+      mode.of(editability(opts.editable ?? true)),
       // Tab / Shift-Tab nest list items and tasks (and shift plain lines). Press Escape first to Tab out of the editor.
       Prec.high(keymap.of([{ key: "Tab", run: indentLines, shift: outdentLines }])),
       placeholder(opts.placeholder ?? "Start writing…"),
@@ -484,6 +494,10 @@ export function createEditor(parent: HTMLElement, doc: string, onChange: (text: 
       silent = false;
     },
     focus: () => view.focus(),
+    setEditable(on) {
+      if (!on) view.contentDOM.blur();
+      view.dispatch({ effects: mode.reconfigure(editability(on)) });
+    },
     destroy: () => view.destroy(),
   };
 }
