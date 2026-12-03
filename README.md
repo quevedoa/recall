@@ -6,8 +6,6 @@ Recall brings a folder-based notebook, a quick-capture inbox, and search into on
 
 ![Recall showing a sample Markdown note, nested folders, wiki-links, task lists, and backlinks](docs/images/recall-cover.png)
 
-*The running app with fictional demo notes. No personal notes are included.*
-
 ## Main features
 
 - **Markdown editing:** CodeMirror editor with autosave, rendered Markdown, tables, and task lists. Version checks prevent a stale save from silently overwriting newer changes.
