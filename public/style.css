@@ -2116,6 +2116,92 @@ button.done-toggle:hover {
   padding: 8px 0;
 }
 
+.layout-toggle {
+  display: none;
+}
+
+/* the add field's box and the editing card's border already show focus */
+.add-input:focus-visible,
+.task-edit:focus-visible {
+  outline: none;
+}
+
+/* links in task titles */
+.task-title a,
+.done-title a {
+  color: var(--blue);
+  text-decoration: underline;
+  text-decoration-color: var(--link-line);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.task-title a:hover,
+.done-title a:hover {
+  text-decoration-color: var(--blue);
+}
+
+/* a [[link]] to a note that doesn't exist (yet) */
+.task-title a.missing,
+.done-title a.missing {
+  color: var(--fg4);
+  text-decoration-style: dashed;
+  text-decoration-color: var(--bg3);
+}
+
+/* [[ suggestions under a task field */
+.link-suggest {
+  position: fixed;
+  z-index: 40;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--bg0h);
+  box-shadow: 0 0 0 1px var(--line), 0 14px 34px -10px rgba(40, 40, 40, 0.35);
+  font-size: 13px;
+}
+
+.ls-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: var(--fg);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ls-item.on,
+.ls-item:hover {
+  background: var(--bg1);
+}
+
+.ls-item svg {
+  width: 14px;
+  height: 14px;
+  color: var(--bg3);
+}
+
+.ls-item b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 550;
+  color: var(--fg0);
+}
+
+.ls-item span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+  font-size: 12px;
+  color: var(--fg4);
+}
+
 /* ───────── responsive ───────── */
 
 @media (max-width: 1400px) {
@@ -2717,6 +2803,91 @@ button.done-toggle:hover {
 
   .doc.board-doc {
     padding-bottom: calc(110px + env(safe-area-inset-bottom));
+  }
+
+  /* Tabs | List switch next to the counts */
+  .board-page .meta {
+    flex-wrap: nowrap;
+  }
+
+  .layout-toggle {
+    display: inline-flex;
+    flex: none;
+    padding: 2px;
+    border-radius: 9px;
+    background: var(--bg0s);
+  }
+
+  .layout-toggle .seg {
+    height: 30px;
+    padding: 0 12px;
+    border-radius: 7px;
+    background: none;
+    color: var(--fg4);
+    font-size: 13.5px;
+    font-weight: 550;
+  }
+
+  .layout-toggle .seg[aria-pressed="true"] {
+    background: var(--bg0h);
+    color: var(--fg0);
+    box-shadow: 0 1px 2px rgba(60, 56, 54, 0.14);
+  }
+
+  /* list layout: every column, one after another, each under its own heading */
+  .board-page[data-layout="list"] .col-tabs {
+    display: none;
+  }
+
+  .board-page[data-layout="list"] .col {
+    display: flex;
+  }
+
+  .board-page[data-layout="list"] .col + .col {
+    margin-top: 12px;
+  }
+
+  .board-page[data-layout="list"] .col-h {
+    display: flex;
+    padding: 0 0 6px 12px;
+  }
+
+  .board-page[data-layout="list"] .col-h h2 {
+    font-size: 15px;
+  }
+
+  .board-page[data-layout="list"] .col-h .n {
+    font-size: 12.5px;
+  }
+
+  .col-h button.icon.col-add {
+    width: 38px;
+    height: 38px;
+  }
+
+  .col-h button.icon.col-add svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  /* typing a task: the keyboard is up, and the floating button would cover suggestions */
+  body[data-view="tasks"]:has(.add-input:focus, .task-edit:focus) .zap {
+    display: none;
+  }
+
+  /* the add field opens from the heading's +, so empty columns take one line */
+  .board-page[data-layout="list"] .col-empty,
+  .board-page[data-layout="list"] .col:not(.adding) .add {
+    display: none;
+  }
+
+  .ls-item {
+    padding: 10px;
+    font-size: 15px;
+  }
+
+  .ls-item span {
+    font-size: 13px;
   }
 
   /* landscape iPhones: keep content out of the notch */

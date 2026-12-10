@@ -3,9 +3,14 @@
  * Done list and, if restored, goes back to the end of the column it came from.
  *
  * Desktop: drag cards between and within columns; hover a card for Edit and Delete.
- * Phones: one column at a time behind a row of tabs; tap a card for an action strip (move, reorder, edit, delete).
+ * Phones: one column at a time behind a row of tabs, or every column in one list; tap a card for an action
+ * strip (move, reorder, edit, delete).
+ *
+ * Titles are plain text with links: [[Note]] / [[Note|label]] to notes (resolved from the top level),
+ * [label](https://…) and bare URLs. Typing [[ in a title field suggests notes.
  */
 import { api, type Task, type TaskColumn } from "./api";
+import type { LinkSuggestion } from "./editor";
 import { act, errorText, h, icon, notice } from "./ui";
 
 export const COLUMNS: { key: TaskColumn; label: string }[] = [
@@ -48,6 +53,10 @@ const board = {
   drafts: {} as Partial<Record<TaskColumn, string>>,
   /** Phones: the column shown. */
   tab: (COLUMNS.some((c) => c.key === stored("tasksTab")) ? stored("tasksTab") : "current") as TaskColumn,
+  /** Phones: one column at a time behind tabs (the default), or every column in one list. */
+  layout: (stored("tasksLayout") === "list" ? "list" : "tabs") as "tabs" | "list",
+  /** Phones, list layout: the column whose add field is open (it is hidden otherwise, to keep the list short). */
+  listAdding: null as TaskColumn | null,
   showDone: stored("tasksShowDone") === "1",
   showAllDone: false,
   /** Changes sent but not yet confirmed; a reload that lands meanwhile would undo them on screen. */
@@ -56,9 +65,27 @@ const board = {
   onChange: () => {},
 };
 
-/** Called whenever the set of tasks changes, e.g. to update a count elsewhere. */
-export function onTasksChange(fn: () => void) {
-  board.onChange = fn;
+const links = {
+  suggestions: (_query: string): LinkSuggestion[] => [],
+  exists: (_target: string): boolean => true,
+};
+
+export function configureTasks(opts: {
+  /** Called whenever the set of tasks changes, e.g. to update a count elsewhere. */
+  onChange: () => void;
+  /** Notes to offer while typing inside [[…]]. */
+  linkSuggestions: (query: string) => LinkSuggestion[];
+  /** Whether a [[target]] names an existing note; missing ones are shown dimmed. */
+  linkExists: (target: string) => boolean;
+}) {
+  board.onChange = opts.onChange;
+  links.suggestions = opts.linkSuggestions;
+  links.exists = opts.linkExists;
+}
+
+/** Redraws the board if it is showing, e.g. after the notes it links to changed. */
+export function redrawTasks() {
+  draw();
 }
 
 export function openTaskCount(): number {
@@ -222,6 +249,13 @@ function cancelEdit() {
   draw();
 }
 
+function setLayout(layout: "tabs" | "list") {
+  board.layout = layout;
+  board.menu = null;
+  store("tasksLayout", layout);
+  draw();
+}
+
 function setTab(col: TaskColumn) {
   board.tab = col;
   board.menu = null;
@@ -234,9 +268,11 @@ function setTab(col: TaskColumn) {
 
 /** Renders the board into `host` (the page body) and fetches the latest tasks. */
 export async function renderTasks(host: HTMLElement) {
+  closeSuggest();
   board.root = host;
   board.editing = null;
   board.menu = null;
+  board.listAdding = null;
   draw();
   await loadTasks();
 }
@@ -259,10 +295,11 @@ function draw() {
 
   const open = board.tasks.filter((t) => !t.done).length;
   const done = doneTasks();
+  root.dataset.layout = board.layout;
   redrawing = true;
   root.replaceChildren(
     h("h1", {}, "Tasks"),
-    h("div", { class: "meta" }, `${open} open`, h("i", {}, "·"), `${done.length} done`),
+    h("div", { class: "meta" }, `${open} open`, h("i", {}, "·"), `${done.length} done`, h("span", { class: "sp" }), layoutToggle()),
     tabs(),
     h("div", { class: "board" }, ...COLUMNS.map((c) => column(c.key))),
     doneSection(done),
@@ -272,14 +309,21 @@ function draw() {
   root.querySelector(".board")!.scrollLeft = scrollX;
   const tabsEl = root.querySelector<HTMLElement>(".col-tabs")!;
   tabsEl.scrollLeft = scrollTabs;
-  if (focusKey) {
-    const el = root.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-focus="${focusKey}"]`);
-    if (el) {
-      el.focus({ preventScroll: true });
-      if (caret && caret[0] !== null) el.setSelectionRange(caret[0], caret[1]);
-    }
+  const el = focusKey ? root.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-focus="${focusKey}"]`) : null;
+  if (el) {
+    el.focus({ preventScroll: true });
+    if (caret && caret[0] !== null) el.setSelectionRange(caret[0], caret[1]);
   }
+  // The field the suggestions belonged to was replaced; follow the new one, or close.
+  if (suggest) el ? updateSuggest(el) : closeSuggest();
   fitTextareas(root);
+}
+
+/** Phones: switch between one column at a time and everything in one list. */
+function layoutToggle(): HTMLElement {
+  const opt = (layout: "tabs" | "list", text: string) =>
+    h("button", { class: "seg", "aria-pressed": String(board.layout === layout), onclick: () => setLayout(layout) }, text);
+  return h("span", { class: "layout-toggle", role: "group", "aria-label": "Layout" }, opt("tabs", "Tabs"), opt("list", "List"));
 }
 
 /** Phones: one tab per column, with its count. A card dragged onto a tab moves to the end of that column. */
@@ -332,9 +376,20 @@ function column(col: TaskColumn): HTMLElement {
     oninput: () => {
       board.drafts[col] = input.value;
       addBtn.hidden = !input.value.trim();
+      updateSuggest(input);
+    },
+    onclick: () => updateSuggest(input),
+    onkeyup: (e: KeyboardEvent) => caretKey(e) && updateSuggest(input),
+    onblur: () => {
+      if (redrawing) return;
+      closeSuggest();
+      if (board.listAdding === col && !input.value.trim()) {
+        board.listAdding = null;
+        section.classList.remove("adding");
+      }
     },
     onkeydown: (e: KeyboardEvent) => {
-      if (e.isComposing) return;
+      if (e.isComposing || suggestKey(e)) return;
       if (e.key === "Enter") {
         e.preventDefault();
         act(() => add(col, input.value));
@@ -362,7 +417,7 @@ function column(col: TaskColumn): HTMLElement {
   const section = h(
     "section",
     {
-      class: `col c-${col}`,
+      class: `col c-${col}${board.listAdding === col || draft.trim() ? " adding" : ""}`,
       "data-col": col,
       "data-active": board.tab === col,
       ondragover: (e: DragEvent) => {
@@ -389,7 +444,21 @@ function column(col: TaskColumn): HTMLElement {
       h("h2", {}, label(col)),
       h("span", { class: "n" }, String(tasks.length)),
       h("span", { class: "sp" }),
-      h("button", { class: "icon", title: `Add to ${label(col)}`, "aria-label": `Add to ${label(col)}`, onclick: () => input.focus() }, icon("plus")),
+      h(
+        "button",
+        {
+          class: "icon col-add",
+          title: `Add to ${label(col)}`,
+          "aria-label": `Add to ${label(col)}`,
+          // Show the field and focus it within the tap itself, so a phone raises the keyboard.
+          onclick: () => {
+            board.listAdding = col;
+            section.classList.add("adding");
+            input.focus();
+          },
+        },
+        icon("plus"),
+      ),
     ),
     list,
     !tasks.length && h("p", { class: "col-empty" }, "No tasks"),
@@ -412,16 +481,23 @@ function card(t: Task): HTMLElement {
       oninput: () => {
         board.editDraft = ta.value.replace(/\n/g, " ");
         fitTextareas(ta.parentElement!);
+        updateSuggest(ta);
       },
+      onclick: () => updateSuggest(ta),
+      onkeyup: (e: KeyboardEvent) => caretKey(e) && updateSuggest(ta),
       onkeydown: (e: KeyboardEvent) => {
-        if (e.isComposing) return;
+        if (e.isComposing || suggestKey(e)) return;
         if (e.key === "Enter") {
           e.preventDefault();
           commitEdit(t);
         } else if (e.key === "Escape") cancelEdit();
       },
       // A redraw replaces the field; that is not the user leaving it.
-      onblur: () => !redrawing && commitEdit(t),
+      onblur: () => {
+        if (redrawing) return;
+        closeSuggest();
+        commitEdit(t);
+      },
     });
     body = ta;
   } else {
@@ -429,15 +505,16 @@ function card(t: Task): HTMLElement {
       "span",
       {
         class: "task-title",
-        onclick: () => {
-          if (board.drag !== null) return;
+        onclick: (e: Event) => {
+          // Links open (handled app-wide); anywhere else on the title edits or opens the actions.
+          if (board.drag !== null || (e.target as Element).closest("a")) return;
           if (isPhone()) {
             board.menu = menu ? null : t.id;
             draw();
           } else startEdit(t);
         },
       },
-      t.title,
+      ...titleNodes(t.title),
     );
   }
   const el = h(
@@ -538,7 +615,7 @@ function doneSection(done: Task[]): HTMLElement {
                 "li",
                 { class: "done-item" },
                 h("button", { class: "check on", title: `Restore to ${label(t.column)}`, "aria-label": `Restore "${t.title}" to ${label(t.column)}`, onclick: () => restore(t) }, icon("check")),
-                h("span", { class: "done-title" }, t.title),
+                h("span", { class: "done-title" }, ...titleNodes(t.title)),
                 h("span", { class: `col-tag c-${t.column}` }, h("span", { class: "dot" }), label(t.column)),
                 t.doneAt !== null && h("time", {}, new Date(t.doneAt).toLocaleDateString([], { month: "short", day: "numeric" })),
                 iconBtn("trash", "Delete", () => remove(t), "danger"),
@@ -614,3 +691,147 @@ function fitTextareas(root: Element) {
     ta.style.height = `${ta.scrollHeight}px`;
   });
 }
+
+/* ───────── links in titles ───────── */
+
+// [[target]] or [[target|label]] · [label](url) · a bare URL
+const TOKEN = /\[\[([^\[\]|\n]+?)(?:\|([^\[\]\n]*?))?\]\]|\[([^\[\]\n]+)\]\(((?:https?:\/\/|mailto:)[^\s()]+(?:\([^\s()]*\)[^\s()]*)*)\)|\b((?:https?:\/\/|www\.)[^\s<>]+)/gi;
+
+/** A task title as text and links. Built as DOM nodes, so nothing in a title is ever parsed as HTML. */
+export function titleNodes(text: string): (Node | string)[] {
+  const out: (Node | string)[] = [];
+  let last = 0;
+  const link = (href: string, label: string, cls: string, title?: string) =>
+    h("a", { href, class: cls, title, draggable: "false", rel: "noopener noreferrer" }, label);
+  for (const m of text.matchAll(TOKEN)) {
+    const i = m.index!;
+    let length = m[0].length;
+    let node: Node;
+    if (m[1] !== undefined) {
+      const target = m[1].trim();
+      if (!target) continue;
+      node = link(`#wiki/${encodeURIComponent(target)}`, m[2]?.trim() || target, `wiki${links.exists(target) ? "" : " missing"}`, target);
+    } else if (m[3] !== undefined) {
+      node = link(m[4]!, m[3], "ext", m[4]);
+    } else {
+      // Trailing punctuation belongs to the sentence, and a closing paren only if the URL opened one.
+      let url = m[5]!;
+      for (;;) {
+        if (/[.,;:!?'"]$/.test(url)) url = url.slice(0, -1);
+        else if (url.endsWith(")") && (url.match(/\(/g)?.length ?? 0) < (url.match(/\)/g)?.length ?? 0)) url = url.slice(0, -1);
+        else break;
+      }
+      length = url.length;
+      node = link(/^www\./i.test(url) ? `https://${url}` : url, url, "ext");
+    }
+    if (i > last) out.push(text.slice(last, i));
+    out.push(node);
+    last = i + length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+/* ───────── [[ suggestions in title fields ───────── */
+
+type Field = HTMLInputElement | HTMLTextAreaElement;
+
+let suggest: { field: Field; start: number; items: LinkSuggestion[]; index: number; el: HTMLElement } | null = null;
+
+const caretKey = (e: KeyboardEvent) => ["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key);
+
+/** Opens, updates or closes the suggestions for `field`, depending on whether the caret sits inside an unclosed [[. */
+function updateSuggest(field: Field) {
+  const pos = field.selectionStart ?? field.value.length;
+  const m = field.value.slice(0, pos).match(/\[\[([^\[\]|\n]*)$/);
+  const items = m ? links.suggestions(m[1]!).slice(0, 8) : [];
+  if (!m || !items.length) return closeSuggest();
+  const start = pos - m[1]!.length;
+  const same = suggest && suggest.field === field && suggest.start === start;
+  const el = suggest?.el ?? h("div", { class: "link-suggest", role: "listbox" });
+  suggest = { field, start, items, index: same ? Math.min(suggest!.index, items.length - 1) : 0, el };
+  drawSuggest();
+}
+
+function drawSuggest() {
+  const s = suggest;
+  if (!s) return;
+  s.el.replaceChildren(
+    ...s.items.map((it, i) =>
+      h(
+        "div",
+        {
+          class: `ls-item${i === s.index ? " on" : ""}`,
+          role: "option",
+          "aria-selected": String(i === s.index),
+          // Keep focus (and the phone keyboard) in the field.
+          onmousedown: (e: Event) => e.preventDefault(),
+          onpointerdown: (e: Event) => e.preventDefault(),
+          onclick: () => pickSuggest(i),
+        },
+        icon("note"),
+        h("b", {}, it.title),
+        h("span", {}, it.detail),
+      ),
+    ),
+  );
+  if (!s.el.isConnected) document.body.append(s.el);
+  placeSuggest();
+}
+
+/** Below the field, or above it when the keyboard or the screen edge leaves too little room. */
+function placeSuggest() {
+  const s = suggest;
+  if (!s) return;
+  if (!s.field.isConnected) return closeSuggest();
+  const r = s.field.getBoundingClientRect();
+  const vv = window.visualViewport;
+  const top = vv?.offsetTop ?? 0;
+  const bottom = top + (vv?.height ?? window.innerHeight);
+  const width = Math.min(Math.max(r.width, 280), window.innerWidth - 16);
+  s.el.style.width = `${width}px`;
+  s.el.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - width - 8))}px`;
+  const height = s.el.offsetHeight;
+  const above = bottom - r.bottom < height + 8 && r.top - top > bottom - r.bottom;
+  s.el.style.top = `${above ? r.top - height - 4 : r.bottom + 4}px`;
+}
+
+function pickSuggest(i: number) {
+  const s = suggest;
+  const it = s?.items[i];
+  if (!s || !it) return;
+  const f = s.field;
+  const after = f.value.slice(f.selectionEnd ?? f.value.length);
+  f.value = f.value.slice(0, s.start) + it.insert + (after.startsWith("]]") ? "" : "]]") + after;
+  const caret = s.start + it.insert.length + 2;
+  f.setSelectionRange(caret, caret);
+  closeSuggest();
+  // Let the field's own handler record the new text (drafts, Add button).
+  f.dispatchEvent(new Event("input"));
+}
+
+/** Arrow keys, Enter/Tab and Escape while suggestions are open. Returns true when it handled the key. */
+function suggestKey(e: KeyboardEvent): boolean {
+  const s = suggest;
+  if (!s || s.field !== e.target) return false;
+  const n = s.items.length;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    s.index = (s.index + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
+    drawSuggest();
+  } else if (e.key === "Enter" || e.key === "Tab") pickSuggest(s.index);
+  else if (e.key === "Escape") closeSuggest();
+  else return false;
+  e.preventDefault();
+  e.stopPropagation();
+  return true;
+}
+
+function closeSuggest() {
+  suggest?.el.remove();
+  suggest = null;
+}
+
+window.addEventListener("scroll", placeSuggest, true);
+window.addEventListener("resize", placeSuggest);
+window.visualViewport?.addEventListener("resize", placeSuggest);
+window.visualViewport?.addEventListener("scroll", placeSuggest);

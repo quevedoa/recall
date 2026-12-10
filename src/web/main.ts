@@ -3,7 +3,7 @@ import { api, ApiError, type KeywordHit, type Note, type QuickNote, type Status 
 import { createEditor, isDesktop, openExternal, type Editor, type LinkSuggestion } from "./editor";
 import { setupIndenting } from "./indent";
 import { $, act, errorText, h, icon, notice, type Child } from "./ui";
-import { loadTasks, onTasksChange, openTaskCount, renderTasks } from "./tasks";
+import { configureTasks, loadTasks, openTaskCount, redrawTasks, renderTasks } from "./tasks";
 import { renderMarkdown } from "../shared/markdown";
 import { fuzzyFilter } from "../shared/fuzzy";
 import { findFolderByPath, folderChain, folderPath, linkTextFor, notePath, resolveLink, splitNotePath, type Tree, type TreeFolder } from "../shared/paths";
@@ -152,6 +152,8 @@ function stamp(ms: number): string {
 async function loadTree() {
   state.tree = await api.tree();
   renderSidebar();
+  // Task titles show links to missing notes differently.
+  if (route().view === "tasks") redrawTasks();
 }
 
 async function loadInbox() {
@@ -1735,8 +1737,12 @@ function setupWikiLinks() {
 
 /** Notes to suggest inside [[…]] in the open note: fuzzy-matched on folder path + title, nearby notes first when empty. */
 function linkSuggestions(query: string): LinkSuggestion[] {
-  const fromFolder = current?.note.folderId ?? null;
-  const candidates = state.tree.notes.filter((n) => n.id !== current?.note.id);
+  return noteSuggestions(query, current?.note.folderId ?? null, current?.note.id);
+}
+
+/** Notes matching `query`, with the link text that reaches each from `fromFolder`. */
+function noteSuggestions(query: string, fromFolder: number | null, excludeId?: number): LinkSuggestion[] {
+  const candidates = state.tree.notes.filter((n) => n.id !== excludeId);
   const q = query.trim();
   const picked = q
     ? fuzzyFilter(q, candidates, (n) => notePath(state.tree, n), 30)
@@ -1836,7 +1842,12 @@ async function main() {
   $("search-hint").replaceChildren(
     ...(state.status.ask ? [h("kbd", {}, "⏎"), "Ask your notes"] : ["Ask is off (no model configured)"]),
   );
-  onTasksChange(renderSidebar);
+  configureTasks({
+    onChange: renderSidebar,
+    // Task links resolve from the top level, like a note with no folder.
+    linkSuggestions: (q) => noteSuggestions(q, null),
+    linkExists: (target) => !!resolveLink(state.tree, target, null),
+  });
   await Promise.all([loadTree(), loadInbox(), loadTasks().catch(() => {})]);
   await render();
   syncSearch();

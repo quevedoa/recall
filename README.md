@@ -15,7 +15,7 @@ Recall brings a folder-based notebook, a quick-capture inbox, and search into on
 - **Connected notes:** Link with `[[Title]]` or `[[Folder/Title]]`, view backlinks, and keep links updated when notes are renamed or moved.
 - **Search and Ask:** Find notes with fuzzy title matching and ranked full-text snippets. With an Anthropic API key, ask questions and receive streamed answers with citations linking back to source notes.
 - **Quick-capture inbox:** Capture text without choosing a title or folder. Optional AI triage suggests appending it to an existing note or creating a new one; filing stays under your control, with manual filing available too.
-- **Tasks board:** A kanban board with Current, High, Medium, Low and Backlog columns. Add, edit, drag between columns, send to Done (and restore), or delete. On phones it shows one column at a time with tap actions for moving.
+- **Tasks board:** A kanban board with Current, High, Medium, Low and Backlog columns. Add, edit, drag between columns, send to Done (and restore), or delete. On phones it shows one column at a time (or every column in one list) with tap actions for moving. Task titles can link to notes with `[[Title]]` and to web pages with URLs or `[label](https://…)`.
 - **Portable data:** Keep notes in a local SQLite database, export and import Markdown folder trees, and create online database backups through the CLI.
 - **Desktop and mobile interface:** Use the same browser app on a laptop or phone, with layouts and interactions adapted to each.
 

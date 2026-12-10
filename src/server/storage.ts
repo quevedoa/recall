@@ -168,6 +168,7 @@ export class Storage {
   updateFolder(id: number, input: { name?: string; parentId?: number | null; position?: number }): TreeFolder {
     return this.tx(() => {
       const folder = this.requireFolder(id);
+      const before = this.getTree();
       const name = input.name === undefined ? folder.name : cleanName(input.name, "folder name");
       const parentId = input.parentId === undefined ? folder.parentId : input.parentId;
       if (parentId !== null) {
@@ -189,6 +190,7 @@ export class Storage {
           this.rewriteIncoming(noteId);
         }
         this.resolveDangling();
+        this.rewriteTaskLinks(before);
       }
       return this.requireFolder(id);
     });
@@ -265,6 +267,7 @@ export class Storage {
       const title = input.title === undefined ? rec.title : cleanName(input.title, "title");
       const folderId = input.folderId === undefined ? rec.folder_id : input.folderId;
       if (folderId !== null) this.requireFolder(folderId);
+      const before = this.getTree();
       try {
         this.db
           .prepare("UPDATE notes SET title = ?, folder_id = ?, body_md = ?, version = version + 1, updated_at = max(?, updated_at + 1) WHERE id = ?")
@@ -277,6 +280,7 @@ export class Storage {
       if (title !== rec.title || folderId !== rec.folder_id) {
         this.rewriteIncoming(id);
         this.resolveDangling();
+        this.rewriteTaskLinks(before);
       }
       return this.getNote(id);
     });
@@ -313,6 +317,25 @@ export class Storage {
     for (const r of rows) {
       const target = resolveLink(tree, r.text, r.folderId);
       if (target) update.run(target.id, r.rowid);
+    }
+  }
+
+  /**
+   * Task titles can hold [[links]] too (resolved from the top level). After a rename or move, point each
+   * one that resolved to a note before at that same note again.
+   */
+  private rewriteTaskLinks(before: Tree): void {
+    const after = this.getTree();
+    const rows = this.db.prepare("SELECT id, title FROM tasks WHERE instr(title, '[[') > 0").all() as { id: number; title: string }[];
+    const update = this.db.prepare("UPDATE tasks SET title = ?, updated_at = ? WHERE id = ?");
+    for (const r of rows) {
+      const title = rewriteLinks(r.title, (text) => {
+        const was = resolveLink(before, text, null);
+        if (!was || resolveLink(after, text, null)?.id === was.id) return null;
+        const now = after.notes.find((n) => n.id === was.id);
+        return now ? linkTextFor(after, now, null) : null;
+      });
+      if (title !== r.title) update.run(title, Date.now(), r.id);
     }
   }
 

@@ -61,3 +61,31 @@ describe("tasks", () => {
     expect((await call("DELETE", `/api/tasks/${a.id}`)).status).toBe(404);
   });
 });
+
+describe("links in tasks", () => {
+  it("keeps [[links]] in task titles pointing at a note after it is renamed or moved", async () => {
+    const { call } = setup();
+    const note = (await call("POST", "/api/notes", { title: "Plan" })).json;
+    await call("POST", "/api/notes", { title: "Other" });
+    await call("POST", "/api/tasks", { title: "Read [[Plan]] and [[plan|the plan]], not [[Other]] or [[Nowhere]]" });
+    await call("PUT", `/api/notes/${note.id}`, { version: note.version, title: "Roadmap" });
+    const title = (await call("GET", "/api/tasks")).json.tasks[0].title;
+    expect(title).toBe("Read [[Roadmap]] and [[Roadmap|the plan]], not [[Other]] or [[Nowhere]]");
+    const folder = (await call("POST", "/api/folders", { name: "Work" })).json;
+    const moved = (await call("GET", `/api/notes/${note.id}`)).json;
+    await call("PUT", `/api/notes/${note.id}`, { version: moved.version, folderId: folder.id });
+    // A unique title still resolves from anywhere, so the link text stays short.
+    expect((await call("GET", "/api/tasks")).json.tasks[0].title).toBe(title);
+  });
+
+  it("rewrites a folder-qualified link when the folder is renamed", async () => {
+    const { call } = setup();
+    const work = (await call("POST", "/api/folders", { name: "Work" })).json;
+    const home = (await call("POST", "/api/folders", { name: "Home" })).json;
+    await call("POST", "/api/notes", { title: "Plan", folderId: work.id });
+    await call("POST", "/api/notes", { title: "Plan", folderId: home.id });
+    await call("POST", "/api/tasks", { title: "See [[Work/Plan]]" });
+    await call("PATCH", `/api/folders/${work.id}`, { name: "Job" });
+    expect((await call("GET", "/api/tasks")).json.tasks[0].title).toBe("See [[Job/Plan]]");
+  });
+});

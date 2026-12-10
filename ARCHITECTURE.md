@@ -98,12 +98,12 @@ Holds both normal notes and quick notes.
 
 ### `tasks` (data)
 
-The Tasks board. Separate from notes: tasks are not indexed, searched or linked.
+The Tasks board. Separate from notes: tasks are not indexed or searched, and don't appear in backlinks. A title can hold `[[links]]`, resolved from the top level like a note with no folder; renaming or moving a note or folder rewrites them in the same transaction, as it does for notes.
 
 | Column | Notes |
 |---|---|
 | `id` | |
-| `title` | Plain text |
+| `title` | Plain text with `[[links]]`, URLs and `[label](url)` links |
 | `column_key` | `current`, `high`, `medium`, `low` or `backlog` |
 | `position` | Sort order among the open tasks in the column, renumbered on every move |
 | `done_at` | Null while open. Done is a state, not a column, so a restored task returns to its column |
