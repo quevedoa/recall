@@ -51,6 +51,19 @@ export interface Status {
   embeddingModel: string;
 }
 
+export type TaskColumn = "current" | "high" | "medium" | "low" | "backlog";
+
+export interface Task {
+  id: number;
+  title: string;
+  column: TaskColumn;
+  position: number;
+  done: boolean;
+  createdAt: number;
+  updatedAt: number;
+  doneAt: number | null;
+}
+
 export type FileTarget = { action: "append_to_note"; noteId: number } | { action: "new_note"; folderId: number | null; title: string };
 
 export type AskEvent =
@@ -100,6 +113,10 @@ export const api = {
   capture: (body: string) => request<QuickNote>("POST", "/api/quick-notes", { body }),
   accept: (id: number, target?: FileTarget) => request<{ action: string; note: Note }>("POST", `/api/quick-notes/${id}/accept`, target),
   dismiss: (id: number) => request<QuickNote>("POST", `/api/quick-notes/${id}/dismiss`),
+  tasks: () => request<{ tasks: Task[] }>("GET", "/api/tasks"),
+  createTask: (title: string, column: TaskColumn, index?: number) => request<Task>("POST", "/api/tasks", { title, column, index }),
+  updateTask: (id: number, input: { title?: string; column?: TaskColumn; index?: number; done?: boolean }) => request<Task>("PATCH", `/api/tasks/${id}`, input),
+  deleteTask: (id: number) => request<void>("DELETE", `/api/tasks/${id}`),
   async *ask(question: string, signal: AbortSignal): AsyncGenerator<AskEvent> {
     const res = await fetch("/api/ask", {
       method: "POST",

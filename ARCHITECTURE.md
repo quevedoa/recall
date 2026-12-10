@@ -66,7 +66,7 @@ Inside the process the code is split into modules, not services:
 
 ## Data model
 
-Four tables in one SQLite file: two hold real data, two are indexes that can be deleted and rebuilt from `notes`.
+Five tables in one SQLite file: three hold real data, two are indexes that can be deleted and rebuilt from `notes`.
 
 ### `folders` (data)
 
@@ -95,6 +95,19 @@ Holds both normal notes and quick notes.
 | `suggested_action` | `append_to_note`, `new_note`, or `none` |
 | `suggested_note_id`, `suggested_folder_id`, `suggested_title`, `suggestion_reason` | The current suggestion |
 | `filed_into_note_id` | Where the text went, if it was appended to another note |
+
+### `tasks` (data)
+
+The Tasks board. Separate from notes: tasks are not indexed, searched or linked.
+
+| Column | Notes |
+|---|---|
+| `id` | |
+| `title` | Plain text |
+| `column_key` | `current`, `high`, `medium`, `low` or `backlog` |
+| `position` | Sort order among the open tasks in the column, renumbered on every move |
+| `done_at` | Null while open. Done is a state, not a column, so a restored task returns to its column |
+| `created_at`, `updated_at` | |
 
 ### `links` (rebuildable index)
 
@@ -182,6 +195,7 @@ Plain HTTP with JSON, served from the same origin as the web app.
 | `POST /api/ask` | Streamed answer with citations |
 | `POST /api/quick-notes`, `GET /api/quick-notes` | Capture; list the Inbox with suggestions |
 | `POST /api/quick-notes/:id/accept`, `/dismiss` | Act on a suggestion |
+| `GET / POST /api/tasks`, `PATCH / DELETE /api/tasks/:id` | List and add tasks; rename, move (`column` + `index`), mark done or restore (`done`), delete |
 
 Behaviours:
 

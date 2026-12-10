@@ -2,39 +2,12 @@ import { dlog, renderDebug } from "./debug";
 import { api, ApiError, type KeywordHit, type Note, type QuickNote, type Status } from "./api";
 import { createEditor, isDesktop, openExternal, type Editor, type LinkSuggestion } from "./editor";
 import { setupIndenting } from "./indent";
+import { $, act, errorText, h, icon, notice, type Child } from "./ui";
+import { loadTasks, onTasksChange, openTaskCount, renderTasks } from "./tasks";
 import { renderMarkdown } from "../shared/markdown";
 import { fuzzyFilter } from "../shared/fuzzy";
 import { findFolderByPath, folderChain, folderPath, linkTextFor, notePath, resolveLink, splitNotePath, type Tree, type TreeFolder } from "../shared/paths";
 
-type Child = Node | string | null | undefined | false;
-
-function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, unknown> = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v === undefined || v === null || v === false) continue;
-    if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v as EventListener);
-    else if (k === "html") el.innerHTML = String(v);
-    else if (k === "value") (el as HTMLInputElement).value = String(v);
-    else el.setAttribute(k, v === true ? "" : String(v));
-  }
-  for (const c of children) if (c !== null && c !== undefined && c !== false) el.append(c);
-  return el;
-}
-
-const SVG = "http://www.w3.org/2000/svg";
-
-/** An icon from the sprite in index.html. */
-function icon(name: string, cls = ""): SVGSVGElement {
-  const svg = document.createElementNS(SVG, "svg");
-  svg.setAttribute("class", `ic ${cls}`.trim());
-  svg.setAttribute("aria-hidden", "true");
-  const use = document.createElementNS(SVG, "use");
-  use.setAttribute("href", `#g-${name}`);
-  svg.append(use);
-  return svg;
-}
-
-const $ = (id: string) => document.getElementById(id)!;
 
 interface OpenNote {
   note: Note;
@@ -125,52 +98,6 @@ function saveExpanded() {
   } catch {}
 }
 
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
-
-async function act(fn: () => Promise<unknown>) {
-  try {
-    await fn();
-  } catch (e) {
-    notice(errorText(e), { tone: "err" });
-  }
-}
-
-let noticeTimer: number | undefined;
-
-/** A non-blocking message at the bottom of the screen, optionally with action buttons. Used instead of browser dialogs. */
-function notice(message: string, opts: { tone?: "err" | "info"; actions?: [label: string, fn: () => unknown, cls?: string][] } = {}) {
-  const el = $("notice");
-  window.clearTimeout(noticeTimer);
-  const close = () => {
-    window.clearTimeout(noticeTimer);
-    el.hidden = true;
-    el.replaceChildren();
-  };
-  el.dataset.tone = opts.tone ?? "info";
-  el.replaceChildren(
-    h("span", { class: "notice-msg" }, message),
-    ...(opts.actions ?? []).map(([label, fn, cls]) =>
-      h(
-        "button",
-        {
-          class: cls ?? "link",
-          onclick: () => {
-            close();
-            fn();
-          },
-        },
-        label,
-      ),
-    ),
-    h("button", { class: "icon notice-x", title: "Dismiss", "aria-label": "Dismiss", onclick: close }, icon("x")),
-  );
-  el.hidden = false;
-  // Messages with choices stay until answered; plain ones fade on their own.
-  if (!opts.actions?.length) noticeTimer = window.setTimeout(close, opts.tone === "err" ? 8000 : 4000);
-}
-
 /*
  * While the search panel is open the URL carries it: `<page>?search=<query>`, e.g. `#/?search=foo`.
  * Opening search pushes that entry, so following a result stacks the note on top of it and going
@@ -196,11 +123,12 @@ function splitHash(): { page: string; search: string | null } {
 
 const searchUrl = (page: string, q: string) => `${page}${SEARCH_MARK}${encodeURIComponent(q)}`;
 
-function route(): { view: "home" } | { view: "inbox" } | { view: "note"; id: number } {
+function route(): { view: "home" } | { view: "inbox" } | { view: "tasks" } | { view: "note"; id: number } {
   const { page } = splitHash();
   const m = page.match(/^#\/note\/(\d+)/);
   if (m) return { view: "note", id: Number(m[1]) };
   if (page.startsWith("#/inbox")) return { view: "inbox" };
+  if (page.startsWith("#/tasks")) return { view: "tasks" };
   return { view: "home" };
 }
 
@@ -383,6 +311,13 @@ function renderSidebar() {
       icon("inbox", "t"),
       h("span", { class: "nm" }, "Inbox"),
       state.inbox.length > 0 && h("span", { class: "qc" }, icon("bolt"), String(state.inbox.length)),
+    ),
+    h(
+      "a",
+      { href: "#/tasks", class: `row inbox tasks${r.view === "tasks" ? " sel" : ""}` },
+      icon("board", "t"),
+      h("span", { class: "nm" }, "Tasks"),
+      openTaskCount() > 0 && h("span", { class: "ct" }, String(openTaskCount())),
     ),
     h("div", { class: "tree-gap" }),
     renderFolder(null),
@@ -1467,6 +1402,13 @@ async function renderInbox() {
   await loadInbox();
 }
 
+async function renderTasksView() {
+  await leaveNote();
+  const page = h("div", { class: "page board-page" });
+  setView([h("div", { class: "bar" }, backLink(), h("span", { class: "crumbs" }, h("b", {}, "Tasks"))), h("div", { class: "doc board-doc" }, page)]);
+  await renderTasks(page);
+}
+
 async function renderHome() {
   await leaveNote();
   setView([
@@ -1504,6 +1446,7 @@ async function render() {
   renderSidebar();
   if (r.view === "note") await renderNote(r.id);
   else if (r.view === "inbox") await renderInbox();
+  else if (r.view === "tasks") await renderTasksView();
   else await renderHome();
 }
 
@@ -1827,7 +1770,7 @@ function openWikiLink(target: string) {
 }
 
 async function refreshAll() {
-  await Promise.all([loadTree(), loadInbox()]).catch(() => {});
+  await Promise.all([loadTree(), loadInbox(), loadTasks()]).catch(() => {});
   await reloadCurrent();
 }
 
@@ -1893,7 +1836,8 @@ async function main() {
   $("search-hint").replaceChildren(
     ...(state.status.ask ? [h("kbd", {}, "⏎"), "Ask your notes"] : ["Ask is off (no model configured)"]),
   );
-  await Promise.all([loadTree(), loadInbox()]);
+  onTasksChange(renderSidebar);
+  await Promise.all([loadTree(), loadInbox(), loadTasks().catch(() => {})]);
   await render();
   syncSearch();
 }
