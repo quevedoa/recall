@@ -7,6 +7,7 @@ import type { Completion, CompletionContext, CompletionResult } from "@codemirro
 import type { SyntaxNode } from "@lezer/common";
 import { tags as t } from "@lezer/highlight";
 import { indentLines, outdentLines } from "./lists";
+import { renderMarkdown } from "../shared/markdown";
 
 export interface Editor {
   get(): string;
@@ -313,6 +314,85 @@ const livePreview = ViewPlugin.fromClass(
   { decorations: (v) => v.decorations },
 );
 
+/* ───────── tables: shown as a grid, except while the cursor is inside one ───────── */
+
+// Replacing several lines with a block widget is only allowed from a state field, so tables live outside the
+// live-preview plugin. The field cannot see view.hasFocus, so focus changes are passed in as an effect.
+const setFocused = StateEffect.define<boolean>();
+
+const focused = StateField.define<boolean>({
+  create: () => false,
+  update(v, tr) {
+    for (const e of tr.effects) if (e.is(setFocused)) v = e.value;
+    return v;
+  },
+});
+
+class TableWidget extends WidgetType {
+  constructor(readonly source: string) {
+    super();
+  }
+  eq(o: TableWidget) {
+    return o.source === this.source;
+  }
+  toDOM() {
+    const wrap = document.createElement("div");
+    wrap.className = "cm-md-tablewidget markdown";
+    wrap.innerHTML = renderMarkdown(this.source);
+    // Links become editor links, opened by the editor's own click handlers like links elsewhere in the note.
+    for (const a of wrap.querySelectorAll("a")) {
+      const raw = a.getAttribute("href") ?? "";
+      a.removeAttribute("href");
+      if (raw.startsWith("#wiki/")) {
+        const target = decodeURIComponent(raw.slice(6));
+        a.className = "cm-md-wikilink";
+        a.dataset.wiki = target;
+        a.title = target;
+      } else {
+        const href = toHref(raw);
+        a.className = "cm-md-link";
+        if (href) {
+          a.dataset.href = href;
+          a.title = href;
+        }
+      }
+    }
+    return wrap;
+  }
+  ignoreEvent() {
+    return false;
+  }
+}
+
+function tableDecorations(state: EditorState): DecorationSet {
+  const doc = state.doc;
+  const hasFocus = state.field(focused);
+  const out: Range<Decoration>[] = [];
+  // Top-level tables only: a table inside a list or quote shares its lines with their markers.
+  for (let n = syntaxTree(state).topNode.firstChild; n; n = n.nextSibling) {
+    if (n.name !== "Table") continue;
+    const from = doc.lineAt(n.from).from;
+    let last = doc.lineAt(n.to);
+    if (last.from === n.to && n.to > n.from) last = doc.lineAt(n.to - 1);
+    const to = last.to;
+    if (hasFocus && state.selection.ranges.some((r) => r.to >= from && r.from <= to)) continue;
+    out.push(Decoration.replace({ widget: new TableWidget(doc.sliceString(from, to)), block: true }).range(from, to));
+  }
+  return Decoration.set(out);
+}
+
+const tables = StateField.define<DecorationSet>({
+  create: (state) => tableDecorations(state),
+  update(deco, tr) {
+    const refocused = tr.effects.some((e) => e.is(setFocused));
+    if (tr.docChanged || tr.selection || refocused || syntaxTree(tr.startState) !== syntaxTree(tr.state)) return tableDecorations(tr.state);
+    return deco;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
+const tablePreview = [focused, tables, EditorView.focusChangeEffect.of((_state, focusing) => setFocused.of(focusing))];
+
 function toggleTask(view: EditorView, el: Element) {
   const line = view.state.doc.lineAt(view.posAtDOM(el));
   const m = /^(\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[)([ xX])\]/.exec(line.text);
@@ -552,6 +632,8 @@ const theme = EditorView.theme({
   ".cm-line.cm-md-codeblock-first": { paddingTop: "10px", borderTopLeftRadius: "8px", borderTopRightRadius: "8px" },
   ".cm-line.cm-md-codeblock-last": { paddingBottom: "10px", borderBottomLeftRadius: "8px", borderBottomRightRadius: "8px" },
   ".cm-line.cm-md-table": { fontFamily: "var(--mono)", fontSize: "0.84em" },
+  ".cm-md-tablewidget": { padding: "4px 0", cursor: "text" },
+  ".cm-md-tablewidget table": { margin: "0", lineHeight: "1.45" },
   ".cm-md-code": { fontFamily: "var(--mono)", fontSize: "0.84em", backgroundColor: "var(--bg1)", color: "var(--fg2)", padding: "1px 4px", borderRadius: "4px" },
   // About 1.4em per nesting level (two spaces), so sub-items and sub-tasks sit visibly under their parent.
   ".cm-md-indent": { letterSpacing: "0.45em", whiteSpace: "pre" },
@@ -622,6 +704,7 @@ export function createEditor(parent: HTMLElement, doc: string, onChange: (text: 
       theme,
       syntaxHighlighting(highlight),
       livePreview,
+      tablePreview,
       clickHandlers(opts),
       backgroundLinks(opts),
       mode.of(editability(opts.editable ?? true)),
