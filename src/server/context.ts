@@ -4,11 +4,13 @@ import { BackgroundLoop } from "./loop";
 import type { Embedder, LanguageModel } from "./models";
 import { Search } from "./search";
 import { Storage } from "./storage";
+import { Tasks } from "./tasks";
 import { Triager } from "./triage";
 
 export interface AppContext {
   db: DB;
   storage: Storage;
+  tasks: Tasks;
   indexer: Indexer;
   search: Search;
   triager: Triager;
@@ -28,6 +30,7 @@ export function createContext(opts: { dbPath: string; llm: LanguageModel; embedd
   return {
     db,
     storage,
+    tasks: new Tasks(db),
     indexer,
     search,
     triager,

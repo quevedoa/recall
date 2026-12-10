@@ -5,6 +5,7 @@ import { authMiddleware, tailnetOnly, type AuthPolicy } from "./auth";
 import type { AppContext } from "./context";
 import { ModelUnavailableError } from "./models";
 import { AppError } from "./storage";
+import { COLUMNS } from "./tasks";
 
 const Id = z.coerce.number().int().positive();
 const NullableId = Id.nullable();
@@ -21,6 +22,9 @@ const Accept = z
     z.object({ action: z.literal("new_note"), folderId: NullableId.default(null), title: z.string() }),
   ])
   .optional();
+const TaskColumn = z.enum(COLUMNS);
+const CreateTask = z.object({ title: z.string(), column: TaskColumn.default("current"), index: z.number().int().min(0).optional() });
+const UpdateTask = z.object({ title: z.string().optional(), column: TaskColumn.optional(), index: z.number().int().min(0).optional(), done: z.boolean().optional() });
 
 async function body<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer<T>> {
   const text = await c.req.text();
@@ -44,7 +48,7 @@ const param = (c: Context, name = "id") => {
 };
 
 export function createApp(ctx: AppContext, auth: AuthPolicy = tailnetOnly): Hono {
-  const { storage, search, llm } = ctx;
+  const { storage, search, llm, tasks } = ctx;
   const app = new Hono();
 
   app.onError((err, c) => {
@@ -115,6 +119,14 @@ export function createApp(ctx: AppContext, auth: AuthPolicy = tailnetOnly): Hono
   app.get("/api/quick-notes", (c) => c.json({ items: storage.listInbox() }));
   app.post("/api/quick-notes/:id/accept", async (c) => c.json(storage.acceptQuickNote(param(c), await body(c, Accept))));
   app.post("/api/quick-notes/:id/dismiss", (c) => c.json(storage.dismissQuickNote(param(c))));
+
+  app.get("/api/tasks", (c) => c.json({ tasks: tasks.list() }));
+  app.post("/api/tasks", async (c) => c.json(tasks.create(await body(c, CreateTask)), 201));
+  app.patch("/api/tasks/:id", async (c) => c.json(tasks.update(param(c), await body(c, UpdateTask))));
+  app.delete("/api/tasks/:id", (c) => {
+    tasks.delete(param(c));
+    return c.body(null, 204);
+  });
 
   app.all("/api/*", (c) => c.json({ error: "not_found", message: "No such endpoint" }, 404));
 
