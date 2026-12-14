@@ -1934,10 +1934,19 @@ button.pill svg {
   stroke-width: 2.6;
 }
 
-.check:hover {
-  background: none;
-  box-shadow: inset 0 0 0 1.5px var(--green);
-  color: var(--green);
+/* hover previews only where there is a real pointer: on touch screens the last tapped spot stays
+   "hovered", so the card that slides up under the finger would show a tick it doesn't have */
+@media (hover: hover) {
+  .check:hover {
+    background: none;
+    box-shadow: inset 0 0 0 1.5px var(--green);
+    color: var(--green);
+  }
+
+  .check.on:hover {
+    background: var(--bg3);
+    color: var(--bg0h);
+  }
 }
 
 /* pressing a check gives a little; a ticked card fills its check, strikes its title, then folds away */
@@ -1988,11 +1997,6 @@ button.pill svg {
 .check.on {
   background: var(--green);
   box-shadow: none;
-  color: var(--bg0h);
-}
-
-.check.on:hover {
-  background: var(--bg3);
   color: var(--bg0h);
 }
 
