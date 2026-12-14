@@ -60,6 +60,8 @@ const state = {
   filingFocus: false,
   /** Phones: the tree row whose action strip is open ("f<id>" or "n<id>"). */
   rowMenu: null as string | null,
+  /** The folder row just opened or closed, highlighted briefly on the next render. */
+  flashRow: null as number | null,
   panel: null as TreePanel | null,
   panelDraft: "",
   panelError: "",
@@ -715,12 +717,14 @@ function renderFolder(parentId: number | null): HTMLElement {
       if (open) state.expanded.delete(f.id);
       else state.expanded.add(f.id);
       saveExpanded();
+      state.flashRow = f.id;
       renderSidebar();
+      state.flashRow = null;
     };
     const row = h(
       "div",
       {
-        class: `row folder${renaming ? " renaming" : ""}`,
+        class: `row folder${renaming ? " renaming" : ""}${state.flashRow === f.id ? " flash" : ""}`,
         role: "button",
         tabindex: "0",
         "aria-expanded": String(open),
@@ -1826,6 +1830,8 @@ async function main() {
   setupHistoryKeys();
   setupRefetch();
   $("zap").addEventListener("click", quickNote);
+  // iOS Safari only applies :active (the pressed-row highlight) when a touch listener is registered.
+  document.addEventListener("touchstart", () => {}, { passive: true });
   window.addEventListener("hashchange", () => {
     stepBackToClose = true;
     syncSearch();

@@ -381,6 +381,26 @@ textarea {
   font-weight: 650;
 }
 
+/* a soft highlight while a row is pressed, and a brief one after a folder opens or closes */
+.row {
+  transition: background-color 0.15s ease;
+}
+
+.row:not(.renaming):active {
+  background: var(--bg1);
+  transition: none;
+}
+
+.row.flash {
+  animation: row-flash 0.5s ease-out;
+}
+
+@keyframes row-flash {
+  from {
+    background: var(--bg1);
+  }
+}
+
 .row.sel > svg.t {
   color: var(--fg4);
 }
@@ -2245,9 +2265,19 @@ button.done-toggle:hover {
 
 /* Phones: the tree is the home screen; a note gets the whole screen. */
 @media (max-width: 760px) {
-  html,
-  body {
+  /* clip, not hidden: hidden on body makes it a scroll container that never scrolls, which stops
+     position: sticky (the bottom bar) from working against the page scroll */
+  html {
     overflow-x: hidden;
+  }
+
+  body {
+    overflow-x: clip;
+  }
+
+  /* the note's top bar scrolls away with the page on phones */
+  .bar {
+    position: relative;
   }
 
   body {
