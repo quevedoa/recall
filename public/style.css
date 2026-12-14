@@ -1940,6 +1940,51 @@ button.pill svg {
   color: var(--green);
 }
 
+/* pressing a check gives a little; a ticked card fills its check, strikes its title, then folds away */
+.check {
+  transition: transform 0.1s ease;
+}
+
+.check:active {
+  transform: scale(0.85);
+}
+
+.task.completing {
+  overflow: hidden;
+}
+
+.task.completing .check {
+  background: var(--green);
+  box-shadow: none;
+  color: var(--bg0h);
+  animation: check-pop 0.32s ease-out;
+}
+
+.task.completing .task-title {
+  color: var(--fg4);
+  text-decoration: line-through;
+  text-decoration-color: var(--bg3);
+  transition: color 0.2s ease;
+}
+
+@keyframes check-pop {
+  0% {
+    transform: scale(0.85);
+  }
+  45% {
+    transform: scale(1.22);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task.completing .check {
+    animation: none;
+  }
+}
+
 .check.on {
   background: var(--green);
   box-shadow: none;

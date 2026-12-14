@@ -59,6 +59,10 @@ const board = {
   listAdding: null as TaskColumn | null,
   showDone: stored("tasksShowDone") === "1",
   showAllDone: false,
+  /** Cards just ticked, showing their check while they wait to leave the column. */
+  completing: new Set<number>(),
+  /** Ticks are ignored until this time: after a card leaves, the one below slides up under the finger. */
+  tickLockUntil: 0,
   /** Changes sent but not yet confirmed; a reload that lands meanwhile would undo them on screen. */
   pending: 0,
   root: null as HTMLElement | null,
@@ -169,6 +173,44 @@ function complete(t: Task) {
     () => api.updateTask(t.id, { done: true }),
   );
   notice(`Done: ${title}`, { timeout: 6000, actions: [["Undo", () => restore(t, index), "primary"]] });
+}
+
+/** How long a ticked card shows its check, how long it takes to fold away, and how long ticks stay locked after. */
+const TICK_MS = 420;
+const LEAVE_MS = 200;
+const SETTLE_MS = 500;
+
+/**
+ * Tick a card done: fill its check, strike the title, fold the card away, then send it to Done. Each card can
+ * only be ticked once, and every check ignores taps for a moment after a card leaves, so a fast second tap
+ * can't land on the card that slid into its place.
+ */
+function tick(t: Task) {
+  const id = t.id;
+  if (board.completing.has(id) || Date.now() < board.tickLockUntil) return;
+  board.completing.add(id);
+  board.menu = null;
+  draw();
+  const finish = () => {
+    board.completing.delete(id);
+    const cur = byId(id);
+    if (!cur || cur.done) return draw();
+    board.tickLockUntil = Date.now() + SETTLE_MS;
+    complete(cur);
+  };
+  setTimeout(() => {
+    const el = board.root?.querySelector<HTMLElement>(`.task[data-id="${id}"]`);
+    if (!el || matchMedia("(prefers-reduced-motion: reduce)").matches) return finish();
+    const gap = getComputedStyle(el.parentElement!).rowGap;
+    el.animate(
+      [
+        { height: `${el.offsetHeight}px`, opacity: 1 },
+        { height: "0px", paddingTop: "0px", paddingBottom: "0px", marginBottom: gap === "normal" ? "0px" : `-${gap}`, opacity: 0 },
+      ],
+      { duration: LEAVE_MS, easing: "ease-in", fill: "forwards" },
+    );
+    setTimeout(finish, LEAVE_MS);
+  }, TICK_MS);
 }
 
 function restore(t: Task, index?: number) {
@@ -470,6 +512,7 @@ function column(col: TaskColumn): HTMLElement {
 function card(t: Task): HTMLElement {
   const editing = board.editing === t.id;
   const menu = board.menu === t.id;
+  const ticked = board.completing.has(t.id);
   let body: HTMLElement;
   if (editing) {
     const ta = h("textarea", {
@@ -519,8 +562,8 @@ function card(t: Task): HTMLElement {
   }
   const el = h(
     "li",
-    { class: `task${menu ? " menu-open" : ""}${editing ? " editing" : ""}`, "data-id": t.id, draggable: editing || isPhone() ? "false" : "true" },
-    h("button", { class: "check", title: "Send to Done", "aria-label": `Send "${t.title}" to Done`, onclick: () => complete(t) }, icon("check")),
+    { class: `task${menu ? " menu-open" : ""}${editing ? " editing" : ""}${ticked ? " completing" : ""}`, "data-id": t.id, draggable: editing || ticked || isPhone() ? "false" : "true" },
+    h("button", { class: "check", title: "Send to Done", "aria-label": `Send "${t.title}" to Done`, onclick: () => tick(t) }, icon("check")),
     body,
     !editing &&
       h(
@@ -571,7 +614,7 @@ function strip(t: Task): HTMLElement {
       btn([icon("up")], "Move up", () => move(t.id, t.column, i - 1), "", i <= 0),
       btn([icon("down")], "Move down", () => move(t.id, t.column, i + 1), "", i >= last),
       btn([icon("pen"), "Edit"], "Edit", () => startEdit(t)),
-      btn([icon("check"), "Done"], "Send to Done", () => complete(t)),
+      btn([icon("check"), "Done"], "Send to Done", () => tick(t)),
       btn([icon("trash"), "Delete"], "Delete", () => remove(t), "danger"),
     ),
   );
