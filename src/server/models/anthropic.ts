@@ -31,7 +31,7 @@ Other fields
 - title: a short label of 2 to 6 words, e.g. "Sam's birthday gift".
 - event_date / event_time: when the thing it hinges on happens (the birthday, the departure, the appointment). Null time for an all-day event, both null if there is no separate event.
 - event_description: a few words naming that event, e.g. "Sam's birthday", or null.
-- question: only when no sensible alert can be placed at all, e.g. there is no hint of when. Then return no alerts and ask one short question. If a time is merely vague, pick a sensible default and mention it in the reason instead of asking. Use any earlier answers in the input.
+- question: when the request gives no hint of which day it is about (e.g. "call mom after my appointment" with no date), don't guess a day: return no alerts and ask one short question, such as "When is your appointment?". If only the time of day is vague, pick a sensible default and mention it in the reason instead of asking. Use any earlier answers in the input.
 - reason: one sentence explaining the plan.`;
 
 const TriageSchema = z.object({
