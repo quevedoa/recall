@@ -26,7 +26,7 @@ export interface QuickNote {
   version: number;
   createdAt: number;
   suggestion: null | {
-    action: "append_to_note" | "new_note" | "none";
+    action: "append_to_note" | "new_note" | "make_reminder" | "none";
     noteId: number | null;
     notePath: string | null;
     folderId: number | null;
@@ -48,6 +48,7 @@ export interface KeywordHit {
 export interface Status {
   ask: boolean;
   triage: boolean;
+  reminders: boolean;
   embeddingModel: string;
 }
 
@@ -64,7 +65,46 @@ export interface Task {
   doneAt: number | null;
 }
 
-export type FileTarget = { action: "append_to_note"; noteId: number } | { action: "new_note"; folderId: number | null; title: string };
+export type FileTarget =
+  | { action: "append_to_note"; noteId: number }
+  | { action: "new_note"; folderId: number | null; title: string }
+  | { action: "make_reminder"; tz?: string };
+
+export type Urgency = "gentle" | "normal" | "urgent";
+
+export interface ReminderAlert {
+  id: number;
+  reminderId: number;
+  fireAt: number;
+  message: string;
+  urgency: Urgency;
+  status: "scheduled" | "due" | "seen" | "dismissed";
+}
+
+export interface Reminder {
+  id: number;
+  text: string;
+  tz: string;
+  title: string | null;
+  eventAt: number | null;
+  eventAllDay: boolean;
+  eventNote: string | null;
+  status: "parsing" | "needs_input" | "active" | "done";
+  question: string | null;
+  reason: string | null;
+  sourceNoteId: number | null;
+  createdAt: number;
+  updatedAt: number;
+  doneAt: number | null;
+  alerts: ReminderAlert[];
+}
+
+export interface AlertUpdate {
+  fireAt?: number;
+  message?: string;
+  urgency?: Urgency;
+  status?: "seen" | "dismissed";
+}
 
 export type AskEvent =
   | { type: "sources"; sources: { index: number; noteId: number; kind: string; title: string | null; path: string; heading: string }[] }
@@ -111,12 +151,19 @@ export const api = {
   search: (q: string, signal?: AbortSignal) => request<{ hits: KeywordHit[] }>("GET", `/api/search?q=${encodeURIComponent(q)}`, undefined, signal),
   inbox: () => request<{ items: QuickNote[] }>("GET", "/api/quick-notes"),
   capture: (body: string) => request<QuickNote>("POST", "/api/quick-notes", { body }),
-  accept: (id: number, target?: FileTarget) => request<{ action: string; note: Note }>("POST", `/api/quick-notes/${id}/accept`, target),
+  accept: (id: number, target?: FileTarget) => request<{ action: string; note?: Note; reminder?: Reminder }>("POST", `/api/quick-notes/${id}/accept`, target),
   dismiss: (id: number) => request<QuickNote>("POST", `/api/quick-notes/${id}/dismiss`),
   tasks: () => request<{ tasks: Task[] }>("GET", "/api/tasks"),
   createTask: (title: string, column: TaskColumn, index?: number) => request<Task>("POST", "/api/tasks", { title, column, index }),
   updateTask: (id: number, input: { title?: string; column?: TaskColumn; index?: number; done?: boolean }) => request<Task>("PATCH", `/api/tasks/${id}`, input),
   deleteTask: (id: number) => request<void>("DELETE", `/api/tasks/${id}`),
+  reminders: () => request<{ reminders: Reminder[]; now: number }>("GET", "/api/reminders"),
+  createReminder: (text: string, tz: string) => request<Reminder>("POST", "/api/reminders", { text, tz }),
+  updateReminder: (id: number, input: { text?: string; tz?: string; answer?: string; done?: boolean }) => request<Reminder>("PATCH", `/api/reminders/${id}`, input),
+  deleteReminder: (id: number) => request<void>("DELETE", `/api/reminders/${id}`),
+  addAlert: (reminderId: number, input: { fireAt: number; message?: string; urgency?: Urgency }) => request<Reminder>("POST", `/api/reminders/${reminderId}/alerts`, input),
+  updateAlert: (id: number, input: AlertUpdate) => request<Reminder>("PATCH", `/api/reminder-alerts/${id}`, input),
+  deleteAlert: (id: number) => request<Reminder>("DELETE", `/api/reminder-alerts/${id}`),
   async *ask(question: string, signal: AbortSignal): AsyncGenerator<AskEvent> {
     const res = await fetch("/api/ask", {
       method: "POST",

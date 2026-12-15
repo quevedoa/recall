@@ -66,7 +66,9 @@ Inside the process the code is split into modules, not services:
 
 ## Data model
 
-Five tables in one SQLite file: three hold real data, two are indexes that can be deleted and rebuilt from `notes`.
+`openDb` runs small migrations before creating the schema. The only one so far rebuilds an existing `notes` table once, because SQLite can't widen a `CHECK` constraint in place (`make_reminder` was added to `suggested_action`).
+
+Seven tables in one SQLite file: five hold real data, two are indexes that can be deleted and rebuilt from `notes`.
 
 ### `folders` (data)
 
@@ -92,7 +94,7 @@ Holds both normal notes and quick notes.
 | `created_at`, `updated_at` | |
 | `indexed_at` | When the note was last chunked and embedded |
 | `quick_status` | For quick notes: `inbox`, `filed` or `dismissed` |
-| `suggested_action` | `append_to_note`, `new_note`, or `none` |
+| `suggested_action` | `append_to_note`, `new_note`, `make_reminder`, or `none` |
 | `suggested_note_id`, `suggested_folder_id`, `suggested_title`, `suggestion_reason` | The current suggestion |
 | `filed_into_note_id` | Where the text went, if it was appended to another note |
 
@@ -108,6 +110,33 @@ The Tasks board. Separate from notes: tasks are not indexed or searched, and don
 | `position` | Sort order among the open tasks in the column, renumbered on every move |
 | `done_at` | Null while open. Done is a state, not a column, so a restored task returns to its column |
 | `created_at`, `updated_at` | |
+
+### `reminders` (data)
+
+Something to be reminded of, in the person's own words. A model plans the alerts; see "6. Reminders".
+
+| Column | Notes |
+|---|---|
+| `id` | |
+| `source_text` | What was typed, e.g. "order Ana's gift so it arrives by 1/20" |
+| `answers` | Earlier follow-up questions and answers, sent back to the planner |
+| `tz` | IANA time zone the request was made in (sent by the browser) |
+| `title` | Short label from the planner; null until planned |
+| `event_at`, `event_all_day`, `event_note` | The event it hinges on (the birthday, the departure), if any |
+| `status` | `parsing` (waiting for a plan), `needs_input` (the planner asked `question`), `active`, `done` |
+| `question`, `plan_reason` | The planner's question, and its one-line explanation of the plan |
+| `source_note_id` | The quick note it came from, if any |
+| `created_at`, `updated_at`, `done_at` | |
+
+### `reminder_alerts` (data)
+
+| Column | Notes |
+|---|---|
+| `id`, `reminder_id` | Deleted with the reminder |
+| `fire_at` | UTC milliseconds |
+| `message` | One sentence about what to do now |
+| `urgency` | `gentle`, `normal` or `urgent` |
+| `status` | `scheduled`, then `due` once its time comes, then `seen` or `dismissed`. Moving an alert (snooze) makes it `scheduled` again |
 
 ### `links` (rebuildable index)
 
@@ -175,12 +204,22 @@ At personal scale (thousands of notes, tens of thousands of chunks) the vector s
 ### 5. Quick notes
 
 - **Capture:** one insert into `notes` with `kind = 'quick'`. The text is indexed so it is searchable while still in the Inbox.
-- **Triage:** the background loop finds the nearest notes by vector, adds the folder outline, and asks Claude for a structured suggestion: append to a note, create a new note in a folder, or no suggestion. The server checks the target against the candidates Claude was shown, then stores the suggestion on the row.
+- **Triage:** the background loop finds the nearest notes by vector, adds the folder outline, and asks Claude for a structured suggestion: append to a note, create a new note in a folder, turn it into a reminder, or no suggestion. The server checks the target against the candidates Claude was shown, then stores the suggestion on the row.
 - **Accept, append:** the text is appended to the target note, and the quick note is marked `filed` with `filed_into_note_id` set and removed from the index.
 - **Accept, new note:** the same row changes to `kind = 'note'` and gets the folder and title.
+- **Accept, reminder:** a reminder is created from the text (`source_note_id` set), and the quick note is marked `filed` and removed from the index. Any quick note can be made a reminder by hand.
 - **Dismiss:** the quick note stays in the Inbox for manual filing.
 
 The target is re-checked when a suggestion is accepted, in case it was deleted or moved since.
+
+### 6. Reminders
+
+- **Capture:** the Reminder button (sidebar bottom bar, home page, Reminders page) takes free text and the browser's time zone. One insert with `status = 'parsing'`.
+- **Planning:** the background loop sends the text to the triage model with the current local date and time and a calendar of the next 60 days with weekdays, so the model reads "Friday" or "1/20" off a list instead of doing date arithmetic. It returns, as structured output, a title, the event, 1-6 alerts in local wall time with an urgency each, and a reason. The prompt carries lead-time guidelines (shipping: about two weeks, 10 days, a week as the urgent last call, a few days; packing: the evening before and the morning of; "after" an event: about an hour after it starts).
+- **Validation:** the server converts local times to UTC in the request's zone (DST-aware), drops invalid, past or far-off (over 400 days) alerts, sends untimed alerts at 09:00 (an untimed one for today, asked for after 09:00, goes now), merges alerts under 45 minutes apart, and caps them at 8. If nothing can be placed it stores the model's question (`needs_input`); the answer is appended to `answers` and planning runs again. A plan with neither alerts nor a question gets one alert now, so a request is never silently dropped. A plan is discarded if the reminder was edited while the model was working.
+- **Live at once:** there is no approval step. The plan shows on the reminder, where each alert can be moved, reworded or removed, and alerts can be added by hand (which also answers a pending question). Editing the text plans it again from scratch.
+- **Due:** the loop flips alerts to `due` when their time comes. Due alerts are listed at the top of the Reminders page and counted in the sidebar until handled: Done finishes the reminder and dismisses its later alerts, Snooze moves the alert, Got it marks it `seen`. A due alert that appears while the app is open also shows a notice.
+- **Phone notifications:** the iOS shell books upcoming alerts as local notifications (`GET /api/reminders/upcoming`). The page tells the shell when the set of upcoming alerts changes, through a `recall` script message handler that does nothing in a normal browser.
 
 ## API
 
@@ -196,12 +235,15 @@ Plain HTTP with JSON, served from the same origin as the web app.
 | `POST /api/quick-notes`, `GET /api/quick-notes` | Capture; list the Inbox with suggestions |
 | `POST /api/quick-notes/:id/accept`, `/dismiss` | Act on a suggestion |
 | `GET / POST /api/tasks`, `PATCH / DELETE /api/tasks/:id` | List and add tasks; rename, move (`column` + `index`), mark done or restore (`done`), delete |
+| `GET / POST /api/reminders`, `GET / PATCH / DELETE /api/reminders/:id` | List (open, plus the last 20 done) and create (`text`, `tz`); read; change the text (re-plans), answer the planner's question (`answer`), finish or reopen (`done`); delete |
+| `POST /api/reminders/:id/alerts`, `PATCH / DELETE /api/reminder-alerts/:id` | Add an alert; move or snooze (`fireAt`), reword, mark `seen` or `dismissed`; remove |
+| `GET /api/reminders/upcoming?limit=` | The next scheduled alerts of live reminders, for the phone to book as notifications |
 
 Behaviours:
 
 - **Autosave:** the editor saves about a second after typing stops, sending the whole body.
 - **Version check:** each save includes the `version` the client loaded. If the note has changed since, the server rejects the save and the client reloads.
-- **Refetching:** the app refetches the tree and Inbox when the tab regains focus, and polls the Inbox while a quick note is waiting for a suggestion.
+- **Refetching:** the app refetches the tree, Inbox, tasks and reminders when the tab regains focus, polls the Inbox while a quick note is waiting for a suggestion, and polls reminders every few seconds while one is being planned (every 30 seconds otherwise, so due alerts appear).
 - **Ask stream:** the browser sends a `POST` and reads the response as a stream of events (text, citations, done). Closing the search bar aborts the request and the server cancels the Claude call.
 
 ## Background loop
@@ -210,12 +252,14 @@ There is no job queue. A loop inside the server process finds its own work:
 
 - **Reindex:** notes whose `updated_at` is later than `indexed_at`. Each is split by heading, and only chunks whose hash changed are re-embedded.
 - **Triage:** quick notes in the Inbox with no suggestion yet.
+- **Reminders:** reminders in `parsing` are planned, and `scheduled` alerts whose time has come become `due`.
 
-Both are safe to repeat and are retried on failure. Nothing is lost on a restart, because the work is derived from the state of the rows.
+All are safe to repeat and are retried on failure. Nothing is lost on a restart, because the work is derived from the state of the rows.
 
 ## Models
 
 - **Triage:** `claude-haiku-5-5`, with a structured output for the suggestion.
+- **Reminder planning:** the triage model, with a structured output for the plan.
 - **Ask:** `claude-haiku-5-5` to start, set in config. Move to `claude-sonnet-5-5` if answers are weak.
 - **Embeddings:** a separate provider behind one small interface. The model name is stored with each vector, so switching provider means re-embedding everything, which is cheap at this size.
 

@@ -4,6 +4,7 @@ import { createEditor, isDesktop, openExternal, type Editor, type LinkSuggestion
 import { setupIndenting } from "./indent";
 import { $, act, errorText, h, icon, notice, type Child } from "./ui";
 import { configureTasks, loadTasks, openTaskCount, redrawTasks, renderTasks } from "./tasks";
+import { configureReminders, dueCount, loadReminders, localTimeZone, openReminderCount, renderReminders, startReminderPolling } from "./reminders";
 import { renderMarkdown } from "../shared/markdown";
 import { fuzzyFilter } from "../shared/fuzzy";
 import { findFolderByPath, folderChain, folderPath, linkTextFor, notePath, resolveLink, splitNotePath, type Tree, type TreeFolder } from "../shared/paths";
@@ -47,7 +48,7 @@ interface DropAction {
 const state = {
   tree: { folders: [], notes: [] } as Tree,
   inbox: [] as QuickNote[],
-  status: { ask: false, triage: false, embeddingModel: "" } as Status,
+  status: { ask: false, triage: false, reminders: false, embeddingModel: "" } as Status,
   /** Folders the user has opened; every other folder starts collapsed. */
   expanded: new Set<number>(loadExpanded()),
   /** The tree row whose name is being typed inline, if any. */
@@ -125,10 +126,12 @@ function splitHash(): { page: string; search: string | null } {
 
 const searchUrl = (page: string, q: string) => `${page}${SEARCH_MARK}${encodeURIComponent(q)}`;
 
-function route(): { view: "home" } | { view: "inbox" } | { view: "tasks" } | { view: "note"; id: number } {
+function route(): { view: "home" } | { view: "inbox" } | { view: "tasks" } | { view: "reminders"; id: number | null } | { view: "note"; id: number } {
   const { page } = splitHash();
   const m = page.match(/^#\/note\/(\d+)/);
   if (m) return { view: "note", id: Number(m[1]) };
+  const rm = page.match(/^#\/reminders(?:\/(\d+))?/);
+  if (rm) return { view: "reminders", id: rm[1] ? Number(rm[1]) : null };
   if (page.startsWith("#/inbox")) return { view: "inbox" };
   if (page.startsWith("#/tasks")) return { view: "tasks" };
   return { view: "home" };
@@ -323,6 +326,15 @@ function renderSidebar() {
       h("span", { class: "nm" }, "Tasks"),
       openTaskCount() > 0 && h("span", { class: "ct" }, String(openTaskCount())),
     ),
+    h(
+      "a",
+      { href: "#/reminders", class: `row inbox reminders${r.view === "reminders" ? " sel" : ""}` },
+      icon("bell", "t"),
+      h("span", { class: "nm" }, "Reminders"),
+      dueCount() > 0
+        ? h("span", { class: "qc due", title: "Due now" }, icon("bell"), String(dueCount()))
+        : openReminderCount() > 0 && h("span", { class: "ct" }, String(openReminderCount())),
+    ),
     h("div", { class: "tree-gap" }),
     renderFolder(null),
   );
@@ -343,6 +355,7 @@ function renderSidebar() {
       h("button", { class: "link", onclick: () => startEditing({ kind: "new-note", parentId: null }) }, icon("plus"), "New note"),
       h("button", { class: "link", onclick: () => startEditing({ kind: "new-folder", parentId: null }) }, icon("folder-plus"), "New folder"),
       h("button", { class: "link quick", onclick: quickNote }, icon("bolt"), "Quick note"),
+      h("button", { class: "link remind", onclick: newReminder }, icon("bell"), "Reminder"),
     ),
   );
   rerendering = false;
@@ -852,6 +865,18 @@ function quickNote(e?: Event) {
   location.hash = "#/inbox";
 }
 
+/** Open Reminders with the cursor in its capture box (same keyboard trick as quickNote). */
+function newReminder(e?: Event) {
+  e?.preventDefault();
+  const r = route();
+  if (r.view === "reminders" && r.id === null) return document.getElementById("rem-capture")?.focus();
+  const proxy = h("input", { id: "focus-proxy", class: "focus-proxy", "aria-hidden": "true", tabindex: "-1" });
+  document.body.append(proxy);
+  proxy.focus({ preventScroll: true });
+  setTimeout(() => proxy.remove(), 3000);
+  location.hash = "#/reminders";
+}
+
 async function newNote(folderId: number | null, title: string) {
   const note = await api.createNote(title, folderId);
   await loadTree();
@@ -1204,6 +1229,7 @@ function suggestionText(q: QuickNote): string {
   const reason = s.reason ? ` (${s.reason})` : "";
   if (s.action === "append_to_note") return `Suggestion: append to "${s.notePath ?? "?"}"${reason}`;
   if (s.action === "new_note") return `Suggestion: new note "${s.title}" in ${s.folderPath || "top level"}${reason}`;
+  if (s.action === "make_reminder") return `Suggestion: turn into a reminder${reason}`;
   return `No suggestion${reason}`;
 }
 
@@ -1303,7 +1329,7 @@ function renderInboxList() {
       const confirmingDelete = state.confirmDeleteQuick === q.id;
       const done = async (fn: () => Promise<unknown>) => {
         await fn();
-        await Promise.all([loadInbox(), loadTree()]);
+        await Promise.all([loadInbox(), loadTree(), loadReminders()]);
       };
       return h(
         "li",
@@ -1328,10 +1354,21 @@ function renderInboxList() {
           "div",
           { class: "q-foot" },
           h("time", {}, stamp(q.createdAt)),
-          actionable && h("button", { class: "link accept", onclick: () => act(() => done(() => api.accept(q.id))) }, "Accept"),
+          actionable &&
+            h(
+              "button",
+              {
+                class: "link accept",
+                onclick: () =>
+                  act(() => done(() => api.accept(q.id, q.suggestion?.action === "make_reminder" ? { action: "make_reminder", tz: localTimeZone() } : undefined))),
+              },
+              "Accept",
+            ),
           q.status === "inbox" && h("button", { class: "link", onclick: () => act(() => done(() => api.dismiss(q.id))) }, "Dismiss"),
           h("button", { class: `link${filing === "append" ? " on" : ""}`, onclick: () => startFiling(q, "append") }, "Append to…"),
           h("button", { class: `link${filing === "new" ? " on" : ""}`, onclick: () => startFiling(q, "new") }, "New note…"),
+          q.suggestion?.action !== "make_reminder" &&
+            h("button", { class: "link", onclick: () => act(() => done(() => api.accept(q.id, { action: "make_reminder", tz: localTimeZone() }))) }, "Reminder"),
           h(
             "button",
             {
@@ -1408,6 +1445,13 @@ async function renderInbox() {
   await loadInbox();
 }
 
+async function renderRemindersView(id: number | null) {
+  await leaveNote();
+  const page = h("div", { class: "page rem-page" });
+  setView([h("div", { class: "bar" }, backLink(), h("span", { class: "crumbs" }, h("b", {}, "Reminders"))), h("div", { class: "doc" }, page)]);
+  await renderReminders(page, id);
+}
+
 async function renderTasksView() {
   await leaveNote();
   const page = h("div", { class: "page board-page" });
@@ -1431,6 +1475,13 @@ async function renderHome() {
           { class: "home-actions" },
           h("button", { class: "card", onclick: () => openSearch() }, icon("search"), h("b", {}, state.status.ask ? "Search or ask" : "Search"), h("span", {}, "Press / anywhere")),
           h("button", { class: "card", onclick: () => startEditing({ kind: "new-note", parentId: null }) }, icon("plus"), h("b", {}, "New note"), h("span", {}, "At the top level")),
+          h(
+            "a",
+            { class: "card rem-card", href: "#/reminders", onclick: newReminder },
+            icon("bell"),
+            h("b", {}, "Reminder"),
+            h("span", {}, dueCount() ? `${dueCount()} due now` : openReminderCount() ? `${openReminderCount()} coming up` : "Nothing coming up"),
+          ),
           h("a", { class: "card", href: "#/inbox", onclick: quickNote }, icon("bolt"), h("b", {}, "Quick note"), h("span", {}, state.inbox.length ? `${state.inbox.length} in the Inbox` : "Inbox is empty")),
         ),
       ),
@@ -1453,6 +1504,7 @@ async function render() {
   if (r.view === "note") await renderNote(r.id);
   else if (r.view === "inbox") await renderInbox();
   else if (r.view === "tasks") await renderTasksView();
+  else if (r.view === "reminders") await renderRemindersView(r.id);
   else await renderHome();
 }
 
@@ -1780,7 +1832,7 @@ function openWikiLink(target: string) {
 }
 
 async function refreshAll() {
-  await Promise.all([loadTree(), loadInbox(), loadTasks()]).catch(() => {});
+  await Promise.all([loadTree(), loadInbox(), loadTasks(), loadReminders()]).catch(() => {});
   await reloadCurrent();
 }
 
@@ -1829,6 +1881,7 @@ async function main() {
   setupIndenting();
   setupHistoryKeys();
   setupRefetch();
+  startReminderPolling();
   $("zap").addEventListener("click", quickNote);
   // iOS Safari only applies :active (the pressed-row highlight) when a touch listener is registered.
   document.addEventListener("touchstart", () => {}, { passive: true });
@@ -1854,7 +1907,8 @@ async function main() {
     linkSuggestions: (q) => noteSuggestions(q, null),
     linkExists: (target) => !!resolveLink(state.tree, target, null),
   });
-  await Promise.all([loadTree(), loadInbox(), loadTasks().catch(() => {})]);
+  configureReminders({ onChange: renderSidebar, status: () => state.status, isOpen: () => route().view === "reminders" });
+  await Promise.all([loadTree(), loadInbox(), loadTasks().catch(() => {}), loadReminders().catch(() => {})]);
   await render();
   syncSearch();
 }

@@ -368,6 +368,10 @@ textarea {
   gap: 1px;
 }
 
+.row .qc.due {
+  color: var(--blue);
+}
+
 .row .qc svg {
   width: 10px;
   height: 10px;
@@ -515,16 +519,16 @@ button.icon svg {
   height: 13px;
 }
 
-/* bottom bar: three equal actions in one row */
+/* bottom bar: four equal actions in one row */
 .nav-foot {
   flex: none;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 4px;
-  padding: 8px 10px 12px;
+  padding: 8px 6px 12px;
   border-top: 1px solid var(--line);
   background: var(--bg0);
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .nav-foot button.link {
@@ -552,6 +556,10 @@ button.icon svg {
 
 .nav-foot .quick svg {
   color: var(--orange-b);
+}
+
+.nav-foot .remind svg {
+  color: var(--blue-b);
 }
 
 /* ───────── inline confirmations, pickers and notices (no browser dialogs) ───────── */
@@ -1325,6 +1333,290 @@ input.title::placeholder {
 
 .q-foot button.accept:hover {
   color: var(--orange-b);
+}
+
+/* ───────── reminders ───────── */
+
+.rem-jot > svg,
+.card.rem-card svg {
+  color: var(--blue-b);
+}
+
+.rem-h {
+  margin: 22px 0 4px;
+  font: 600 11px/1 var(--ui);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg4);
+}
+
+.rem-empty {
+  margin: 10px 0;
+  color: var(--gray);
+  font-size: 14px;
+}
+
+.rem-due-list,
+.rem-list,
+.rem-alerts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.rem-due {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px;
+  margin: 8px -14px 0;
+  padding: 10px 14px;
+  background: var(--bg0h);
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px var(--line), inset 3px 0 0 var(--blue-b);
+}
+
+.rem-due.u-urgent {
+  box-shadow: 0 0 0 1px var(--line), inset 3px 0 0 var(--orange-b);
+}
+
+.rem-due > svg {
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+  color: var(--blue-b);
+}
+
+.rem-due.u-urgent > svg {
+  color: var(--orange-b);
+}
+
+.rem-due-body b {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--fg0);
+  line-height: 1.45;
+}
+
+.rem-sub {
+  font-size: 12px;
+  color: var(--fg4);
+}
+
+.rem-sub a {
+  color: var(--fg3);
+}
+
+.rem-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.rem-actions button.link {
+  padding: 2px 0;
+  color: var(--fg3);
+}
+
+.rem-actions button.accept {
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.rem {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--fg);
+}
+
+.rem.hl {
+  animation: rem-flash 2.4s ease-out;
+}
+
+@keyframes rem-flash {
+  0%,
+  40% {
+    background: var(--select);
+  }
+}
+
+.rem.s-done .rem-title b {
+  color: var(--fg3);
+  text-decoration: line-through;
+  text-decoration-color: var(--bg3);
+}
+
+.rem-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+}
+
+.rem-title b {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--fg0);
+}
+
+.rem-event {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--fg3);
+}
+
+.rem-event svg {
+  width: 12px;
+  height: 12px;
+  color: var(--bg3);
+}
+
+.rem-source {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--fg4);
+}
+
+.rem-note {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  color: var(--fg4);
+}
+
+.rem-alerts {
+  margin-top: 8px;
+}
+
+.rem-alert {
+  display: grid;
+  grid-template-columns: 8px 196px 1fr auto;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 13px;
+}
+
+.rem-alert.editing {
+  display: block;
+}
+
+.rem-alert time {
+  font: 400 11.5px/1.5 var(--mono);
+  color: var(--fg3);
+  white-space: nowrap;
+}
+
+.rem-msg {
+  color: var(--fg);
+  min-width: 0;
+}
+
+.rem-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--blue-b);
+  align-self: center;
+}
+
+.rem-alert.u-gentle .rem-dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--blue-b);
+}
+
+.rem-alert.u-urgent .rem-dot {
+  background: var(--orange-b);
+}
+
+.rem-alert.a-seen,
+.rem-alert.a-dismissed {
+  opacity: 0.5;
+}
+
+.rem-alert.a-seen .rem-msg,
+.rem-alert.a-dismissed .rem-msg {
+  text-decoration: line-through;
+  text-decoration-color: var(--bg3);
+}
+
+.rem-alert.a-due time,
+.rem-alert.a-due .rem-msg {
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.rem-alert-actions {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.rem-alert-actions button.icon {
+  width: 24px;
+  height: 22px;
+  color: var(--bg3);
+}
+
+.rem-alert-actions button.icon:hover {
+  color: var(--fg2);
+}
+
+.rem-alert-actions svg {
+  width: 13px;
+  height: 13px;
+}
+
+.rem-reason {
+  margin-top: 6px;
+}
+
+.rem-form .filing-row input[type="datetime-local"] {
+  flex: none;
+  width: auto;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--bg0);
+  box-shadow: inset 0 0 0 1px var(--bg2);
+  font-size: 14px;
+  color: var(--fg);
+}
+
+.rem-form .confirm-row {
+  margin-top: 8px;
+}
+
+.rem-form textarea.rem-edit {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg0);
+  box-shadow: inset 0 0 0 1px var(--bg2);
+  font-size: 14px;
+  line-height: 1.5;
+  resize: vertical;
+  field-sizing: content;
+}
+
+.rem-foot button.accept {
+  color: var(--blue);
+}
+
+.rem-foot button.accept:hover {
+  color: var(--blue-b);
+}
+
+.rem-done-toggle {
+  margin-top: 16px;
+  color: var(--fg4);
+}
+
+.rem-done-toggle svg {
+  width: 12px;
+  height: 12px;
 }
 
 /* ───────── home ───────── */
@@ -2640,6 +2932,47 @@ button.done-toggle:hover {
   .filing-row button.primary {
     height: 36px;
     padding: 0 18px;
+  }
+
+  .rem-due {
+    margin: 8px -8px 0;
+  }
+
+  .rem-actions {
+    gap: 2px 18px;
+    font-size: 14px;
+  }
+
+  .rem-actions button.link {
+    min-height: 36px;
+  }
+
+  .rem-alert {
+    grid-template-columns: 8px 1fr auto;
+    row-gap: 0;
+    padding: 5px 0;
+  }
+
+  .rem-alert .rem-msg {
+    grid-column: 2;
+    font-size: 14px;
+  }
+
+  .rem-alert .rem-alert-actions {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+    align-self: center;
+  }
+
+  .rem-alert-actions button.icon {
+    width: 36px;
+    height: 36px;
+  }
+
+  .rem-form .filing-row input[type="datetime-local"] {
+    flex-basis: 100%;
+    height: 40px;
+    font-size: 16px;
   }
 
   .save-status {
