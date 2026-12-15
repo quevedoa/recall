@@ -1,4 +1,5 @@
 import type { Indexer } from "./indexing";
+import type { Reminders } from "./reminders";
 import type { Triager } from "./triage";
 
 export class BackgroundLoop {
@@ -9,6 +10,7 @@ export class BackgroundLoop {
   constructor(
     private indexer: Indexer,
     private triager: Triager,
+    private reminders: Reminders,
     private intervalMs = 2000,
     private embedRetryMs = 30_000,
   ) {}
@@ -24,6 +26,10 @@ export class BackgroundLoop {
         console.error("embedding failed:", (e as Error).message);
       }
     }
+    this.reminders.markDue();
+    await this.reminders.planPending();
+    // Planning can take a few seconds; catch alerts that came due meanwhile, and plans that start now.
+    this.reminders.markDue();
     await this.triager.triagePending();
   }
 

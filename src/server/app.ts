@@ -20,8 +20,15 @@ const Accept = z
   .discriminatedUnion("action", [
     z.object({ action: z.literal("append_to_note"), noteId: Id }),
     z.object({ action: z.literal("new_note"), folderId: NullableId.default(null), title: z.string() }),
+    z.object({ action: z.literal("make_reminder"), tz: z.string().optional() }),
   ])
   .optional();
+const Time = z.number().int().positive();
+const Urgency = z.enum(["gentle", "normal", "urgent"]);
+const CreateReminder = z.object({ text: z.string(), tz: z.string().optional() });
+const UpdateReminder = z.object({ text: z.string().optional(), tz: z.string().optional(), answer: z.string().optional(), done: z.boolean().optional() });
+const CreateAlert = z.object({ fireAt: Time, message: z.string().optional(), urgency: Urgency.optional() });
+const UpdateAlert = z.object({ fireAt: Time.optional(), message: z.string().optional(), urgency: Urgency.optional(), status: z.enum(["seen", "dismissed"]).optional() });
 const TaskColumn = z.enum(COLUMNS);
 const CreateTask = z.object({ title: z.string(), column: TaskColumn.default("current"), index: z.number().int().min(0).optional() });
 const UpdateTask = z.object({ title: z.string().optional(), column: TaskColumn.optional(), index: z.number().int().min(0).optional(), done: z.boolean().optional() });
@@ -48,7 +55,7 @@ const param = (c: Context, name = "id") => {
 };
 
 export function createApp(ctx: AppContext, auth: AuthPolicy = tailnetOnly): Hono {
-  const { storage, search, llm, tasks } = ctx;
+  const { storage, search, llm, tasks, reminders } = ctx;
   const app = new Hono();
 
   app.onError((err, c) => {
@@ -59,7 +66,7 @@ export function createApp(ctx: AppContext, auth: AuthPolicy = tailnetOnly): Hono
 
   app.use("/api/*", authMiddleware(auth));
 
-  app.get("/api/status", (c) => c.json({ ask: llm.available, triage: llm.available, embeddingModel: ctx.embedder.model }));
+  app.get("/api/status", (c) => c.json({ ask: llm.available, triage: llm.available, reminders: llm.available, embeddingModel: ctx.embedder.model }));
 
   app.get("/api/tree", (c) => c.json(storage.getTree()));
 
@@ -117,7 +124,15 @@ export function createApp(ctx: AppContext, auth: AuthPolicy = tailnetOnly): Hono
 
   app.post("/api/quick-notes", async (c) => c.json(storage.createQuickNote((await body(c, Capture)).body), 201));
   app.get("/api/quick-notes", (c) => c.json({ items: storage.listInbox() }));
-  app.post("/api/quick-notes/:id/accept", async (c) => c.json(storage.acceptQuickNote(param(c), await body(c, Accept))));
+  app.post("/api/quick-notes/:id/accept", async (c) => {
+    const id = param(c);
+    const target = await body(c, Accept);
+    if (target?.action === "make_reminder" || (!target && storage.getRecord(id)?.suggested_action === "make_reminder")) {
+      const tz = target?.action === "make_reminder" ? target.tz : undefined;
+      return c.json({ action: "make_reminder", reminder: reminders.fromQuickNote(storage, id, tz) });
+    }
+    return c.json(storage.acceptQuickNote(id, target));
+  });
   app.post("/api/quick-notes/:id/dismiss", (c) => c.json(storage.dismissQuickNote(param(c))));
 
   app.get("/api/tasks", (c) => c.json({ tasks: tasks.list() }));
@@ -127,6 +142,23 @@ export function createApp(ctx: AppContext, auth: AuthPolicy = tailnetOnly): Hono
     tasks.delete(param(c));
     return c.body(null, 204);
   });
+
+  app.get("/api/reminders", (c) => c.json({ reminders: reminders.list(), now: Date.now() }));
+  app.post("/api/reminders", async (c) => c.json(reminders.create(await body(c, CreateReminder)), 201));
+  // For the iOS shell: the alerts to book as local notifications.
+  app.get("/api/reminders/upcoming", (c) => {
+    const limit = Math.min(200, Math.max(1, Number(c.req.query("limit")) || 60));
+    return c.json({ alerts: reminders.upcoming(Date.now(), limit), now: Date.now() });
+  });
+  app.get("/api/reminders/:id", (c) => c.json(reminders.get(param(c))));
+  app.patch("/api/reminders/:id", async (c) => c.json(reminders.update(param(c), await body(c, UpdateReminder))));
+  app.delete("/api/reminders/:id", (c) => {
+    reminders.delete(param(c));
+    return c.body(null, 204);
+  });
+  app.post("/api/reminders/:id/alerts", async (c) => c.json(reminders.addAlert(param(c), await body(c, CreateAlert)), 201));
+  app.patch("/api/reminder-alerts/:id", async (c) => c.json(reminders.updateAlert(param(c), await body(c, UpdateAlert))));
+  app.delete("/api/reminder-alerts/:id", (c) => c.json(reminders.deleteAlert(param(c))));
 
   app.all("/api/*", (c) => c.json({ error: "not_found", message: "No such endpoint" }, 404));
 

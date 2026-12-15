@@ -30,6 +30,7 @@ export function validateSuggestion(s: TriageSuggestion, input: TriageInput, tree
     if (tree.notes.some((n) => n.folderId === folderId && norm(n.title) === norm(title))) return NONE("Suggested title is already taken");
     return { action: "new_note", noteId: null, folderId, title, reason };
   }
+  if (s.action === "make_reminder") return { action: "make_reminder", noteId: null, folderId: null, title: null, reason };
   return NONE(reason || "No confident placement");
 }
 

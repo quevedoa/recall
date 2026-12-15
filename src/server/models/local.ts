@@ -1,4 +1,4 @@
-import type { AskDocument, AskEvent, Embedder, LanguageModel, TriageInput, TriageSuggestion } from "./types";
+import type { AskDocument, AskEvent, Embedder, LanguageModel, ReminderPlanDraft, ReminderPlanInput, TriageInput, TriageSuggestion } from "./types";
 import { ModelUnavailableError } from "./types";
 
 function fnv(s: string): number {
@@ -42,5 +42,9 @@ export class UnavailableModel implements LanguageModel {
 
   async triage(_input: TriageInput): Promise<TriageSuggestion> {
     throw new ModelUnavailableError("Triage");
+  }
+
+  async planReminder(_input: ReminderPlanInput): Promise<ReminderPlanDraft | null> {
+    throw new ModelUnavailableError("Reminder planning");
   }
 }

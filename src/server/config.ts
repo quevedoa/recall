@@ -1,3 +1,5 @@
+import { isValidTimeZone, serverTimeZone } from "./time";
+
 export interface Config {
   host: string;
   port: number;
@@ -12,6 +14,8 @@ export interface Config {
   voyageApiKey: string | null;
   openaiApiKey: string | null;
   embeddingModel: string;
+  /** Time zone for reminders created without one (the browser normally sends its own). */
+  reminderTz: string;
 }
 
 const secret = (v: string | undefined) => (v && v.trim() && !/^placeholder/i.test(v.trim()) ? v.trim() : null);
@@ -40,5 +44,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     voyageApiKey,
     openaiApiKey,
     embeddingModel: env.EMBEDDING_MODEL ?? defaultEmbeddingModel,
+    reminderTz: env.REMINDER_TZ && isValidTimeZone(env.REMINDER_TZ) ? env.REMINDER_TZ : serverTimeZone(),
   };
 }

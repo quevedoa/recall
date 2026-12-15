@@ -17,6 +17,7 @@ const ctx = createContext({
   llm: createLanguageModel(config),
   embedder: createEmbedder(config),
   loopIntervalMs: config.loopIntervalMs,
+  reminderTz: config.reminderTz,
 });
 
 const app = createApp(ctx);

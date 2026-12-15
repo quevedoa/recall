@@ -431,6 +431,15 @@ export class Storage {
       .run(s.action, s.noteId, s.folderId, s.title, s.reason, id);
   }
 
+  /** Marks a quick note as dealt with somewhere other than a note (e.g. turned into a reminder) and drops it from the index. */
+  markQuickNoteFiled(id: number): void {
+    this.db
+      .prepare("UPDATE notes SET quick_status = 'filed', filed_into_note_id = NULL, indexed_at = updated_at WHERE id = ? AND kind = 'quick'")
+      .run(id);
+    this.db.prepare("DELETE FROM chunks WHERE note_id = ?").run(id);
+    this.db.prepare("DELETE FROM links WHERE source_note_id = ?").run(id);
+  }
+
   dismissQuickNote(id: number): QuickNote {
     const q = this.getQuickNote(id);
     if (q.status === "filed") throw new AppError(404, "quick_note_not_found", `Quick note ${id} not found`);
