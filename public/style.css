@@ -3361,7 +3361,9 @@ button.done-toggle:hover {
     stroke-width: 2;
   }
 
-  /* the bottom bar already has Quick note on the home screen */
+  /* the bottom bar already has Quick note on the home screen; and before the first view renders
+     we don't know which screen it is, so keep it hidden rather than flash it on load */
+  body:not([data-view]) .zap,
   body[data-view="home"] .zap,
   body[data-view="inbox"] .zap,
   body.searching .zap {
