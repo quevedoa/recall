@@ -1559,6 +1559,12 @@ async function render() {
   dlog("render", true);
   renderedPage = splitHash().page;
   const r = route();
+  // The home page's cards sit in #main, hidden on phones behind the tree. Clear them when leaving home,
+  // or they show for a moment while the next page (say, a note) is still loading.
+  if (document.body.dataset.view === "home" && r.view !== "home") {
+    $("main").replaceChildren();
+    $("aside").replaceChildren();
+  }
   document.body.dataset.view = r.view;
   state.rowMenu = null;
   state.panel = null;
