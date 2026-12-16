@@ -33,6 +33,17 @@ const CreateReminder = z.object({ text: z.string(), tz: z.string().optional() })
 const UpdateReminder = z.object({ text: z.string().optional(), tz: z.string().optional(), answer: z.string().optional(), done: z.boolean().optional() });
 const CreateAlert = z.object({ fireAt: Time, message: z.string().optional(), urgency: Urgency.optional() });
 const UpdateAlert = z.object({ fireAt: Time.optional(), message: z.string().optional(), urgency: Urgency.optional(), status: z.enum(["seen", "dismissed"]).optional() });
+const SearchQuery = z.object({
+  q: z.string().default(""),
+  mode: z.enum(["keyword", "hybrid"]).default("keyword"),
+  limit: z.coerce.number().int().min(1).max(30).optional(),
+});
+const NoteIds = z.object({
+  ids: z
+    .string()
+    .transform((s) => s.split(",").filter((x) => x.trim()).map(Number))
+    .pipe(z.array(z.number().int().positive()).min(1).max(20)),
+});
 const TaskColumn = z.enum(COLUMNS);
 const CreateTask = z.object({ title: z.string(), column: TaskColumn.default("current"), index: z.number().int().min(0).optional() });
 const UpdateTask = z.object({ title: z.string().optional(), column: TaskColumn.optional(), index: z.number().int().min(0).optional(), done: z.boolean().optional() });
@@ -48,6 +59,12 @@ async function body<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer
     }
   }
   const parsed = schema.safeParse(json ?? (schema instanceof z.ZodOptional ? undefined : {}));
+  if (!parsed.success) throw new AppError(400, "invalid_request", z.prettifyError(parsed.error));
+  return parsed.data;
+}
+
+function query<T extends z.ZodType>(c: Context, schema: T): z.infer<T> {
+  const parsed = schema.safeParse(c.req.query());
   if (!parsed.success) throw new AppError(400, "invalid_request", z.prettifyError(parsed.error));
   return parsed.data;
 }
@@ -74,6 +91,7 @@ export function createApp(ctx: AppContext, auth: AuthPolicy = tailnetOnly): Hono
 
   app.get("/api/tree", (c) => c.json(storage.getTree()));
 
+  app.get("/api/notes", (c) => c.json(storage.getNotes(query(c, NoteIds).ids)));
   app.post("/api/notes", async (c) => c.json(storage.createNote(await body(c, CreateNote)), 201));
   app.get("/api/notes/:id", (c) => c.json(storage.getNote(param(c))));
   app.put("/api/notes/:id", async (c) => c.json(storage.saveNote(param(c), await body(c, SaveNote))));
@@ -94,7 +112,11 @@ export function createApp(ctx: AppContext, auth: AuthPolicy = tailnetOnly): Hono
     return c.body(null, 204);
   });
 
-  app.get("/api/search", (c) => c.json({ hits: search.keyword(c.req.query("q") ?? "") }));
+  app.get("/api/search", async (c) => {
+    const { q, mode, limit } = query(c, SearchQuery);
+    if (mode === "hybrid") return c.json(await search.hybrid(q, limit ?? 8));
+    return c.json({ hits: search.keyword(q, limit) });
+  });
 
   app.post("/api/ask", async (c) => {
     const { question } = await body(c, Ask);

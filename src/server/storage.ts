@@ -64,6 +64,16 @@ export interface Note {
   backlinks: Backlink[];
 }
 
+export interface NoteSummary {
+  id: number;
+  kind: "note" | "quick";
+  title: string | null;
+  /** "Folder/Sub" as in [[links]]; "" at the top level; null for a quick note. */
+  folderPath: string | null;
+  body: string;
+  updatedAt: number;
+}
+
 export interface QuickNote {
   id: number;
   body: string;
@@ -288,6 +298,23 @@ export class Storage {
         this.rewriteTaskLinks(before);
       }
       return this.getNote(id);
+    });
+  }
+
+  /** Several notes in the order asked for; ids that don't exist (or were filed away) are skipped. */
+  getNotes(ids: number[]): NoteSummary[] {
+    const unique = [...new Set(ids)];
+    if (!unique.length) return [];
+    const rows = this.db
+      .prepare(`SELECT * FROM notes WHERE id IN (${unique.map(() => "?").join(",")}) AND NOT (kind = 'quick' AND quick_status = 'filed')`)
+      .all(...unique) as NoteRecord[];
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const tree = this.getTree();
+    return unique.flatMap((id) => {
+      const r = byId.get(id);
+      if (!r) return [];
+      const path = r.kind === "quick" ? null : folderPath(tree, r.folder_id);
+      return [{ id: r.id, kind: r.kind, title: r.title, folderPath: path, body: r.body_md, updatedAt: r.updated_at }];
     });
   }
 

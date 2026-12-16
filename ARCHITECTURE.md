@@ -229,9 +229,11 @@ Plain HTTP with JSON, served from the same origin as the web app.
 |---|---|
 | `GET /api/tree` | All folders and note titles, no bodies |
 | `GET / PUT / DELETE /api/notes/:id`, `POST /api/notes` | Read, save, delete, create; the read includes backlinks |
+| `GET /api/notes?ids=1,2,3` | Up to 20 notes in the order asked: `id`, `kind`, `title`, `folderPath`, `body`, `updatedAt`. Missing ids are skipped. `folderPath` is `Folder/Sub` as in `[[links]]`, `""` at the top level, null for a quick note |
 | `POST /api/notes/:id/append` | Append `text` to a note without a version check (for scripts and assistants); `separator` `auto` (default: nothing for an empty note, else a blank line) or `none`. Bumps the version and returns the note as the read does; 404 for a quick note |
 | `POST / PATCH / DELETE /api/folders` | Create, rename or move, delete |
-| `GET /api/search?q=` | Keyword hits with snippets |
+| `GET /api/search?q=` | Keyword hits with snippets, one per note (`limit`, default 20) |
+| `GET /api/search?q=&mode=hybrid&limit=` | Ask's retrieval (vector + full text, merged with RRF) without the model call: chunks with `noteId`, `kind`, `folderPath`, `title`, `heading` and the section `text`, at most 2 per note; `limit` 1–30, default 8. Returns `mode: "keyword"` when the embedder failed and only full-text ranking was used. There is no relevance cutoff, so the tail can be loosely related |
 | `POST /api/ask` | Streamed answer with citations |
 | `POST /api/quick-notes`, `GET /api/quick-notes` | Capture; list the Inbox with suggestions |
 | `POST /api/quick-notes/:id/accept`, `/dismiss` | Act on a suggestion |

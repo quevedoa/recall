@@ -1,7 +1,7 @@
 import { createApp } from "../src/server/app";
 import { createContext } from "../src/server/context";
 import { HashEmbedder, UnavailableModel } from "../src/server/models/local";
-import type { AskDocument, AskEvent, LanguageModel, ReminderPlanDraft, ReminderPlanInput, TriageInput, TriageSuggestion } from "../src/server/models";
+import type { AskDocument, Embedder, AskEvent, LanguageModel, ReminderPlanDraft, ReminderPlanInput, TriageInput, TriageSuggestion } from "../src/server/models";
 
 export class FakeModel implements LanguageModel {
   readonly available = true;
@@ -44,8 +44,8 @@ export class FakeModel implements LanguageModel {
   }
 }
 
-export function setup(llm: LanguageModel = new UnavailableModel()) {
-  const ctx = createContext({ dbPath: ":memory:", llm, embedder: new HashEmbedder() });
+export function setup(llm: LanguageModel = new UnavailableModel(), embedder: Embedder = new HashEmbedder()) {
+  const ctx = createContext({ dbPath: ":memory:", llm, embedder });
   const app = createApp(ctx);
   const call = async (method: string, path: string, body?: unknown) => {
     const res = await app.request(path, {

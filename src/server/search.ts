@@ -1,7 +1,7 @@
 import type { DB } from "./db";
 import { fromBlob, toBlob } from "./db";
 import type { Embedder } from "./models";
-import { notePath, type Tree } from "../shared/paths";
+import { folderPath, notePath, type Tree } from "../shared/paths";
 
 export interface KeywordHit {
   noteId: number;
@@ -18,8 +18,26 @@ export interface RetrievedChunk {
   kind: "note" | "quick";
   title: string | null;
   path: string;
+  /** "Folder/Sub" as in [[links]]; "" at the top level; null for a quick note. */
+  folderPath: string | null;
   heading: string;
   text: string;
+}
+
+export interface HybridHit {
+  noteId: number;
+  kind: "note" | "quick";
+  folderPath: string | null;
+  title: string | null;
+  heading: string;
+  /** The section's Markdown (heading line included), without the "path > heading" line the index adds in front. */
+  text: string;
+}
+
+export interface HybridResult {
+  /** "keyword" when the embedder failed and only full-text ranking was used. */
+  mode: "hybrid" | "keyword";
+  hits: HybridHit[];
 }
 
 interface ChunkRow {
@@ -144,20 +162,56 @@ export class Search {
     return ids
       .map((id) => byId.get(id))
       .filter((r): r is ChunkRow & { text: string } => !!r)
-      .map((r) => ({ chunkId: r.chunkId, noteId: r.noteId, kind: r.kind, title: r.title, path: this.pathOf(tree, r), heading: r.heading, text: r.text }));
+      .map((r) => ({
+        chunkId: r.chunkId,
+        noteId: r.noteId,
+        kind: r.kind,
+        title: r.title,
+        path: this.pathOf(tree, r),
+        folderPath: r.kind === "quick" ? null : folderPath(tree, r.folderId),
+        heading: r.heading,
+        text: r.text,
+      }));
   }
 
-  async retrieve(question: string, limit = 8): Promise<RetrievedChunk[]> {
+  /** Full-text and vector rankings merged with RRF. Without a query vector, just the full-text ranking. */
+  private async fusedChunkIds(question: string, pool: number): Promise<{ ids: number[]; vector: boolean }> {
     const lists: number[][] = [];
     const match = ftsQuery(question, "any");
-    if (match) lists.push(this.ftsChunkIds(match, 40));
+    if (match) lists.push(this.ftsChunkIds(match, pool));
+    let vector = false;
     try {
-      const [vector] = await this.embedder.embed([question], "query");
-      if (vector) lists.push(this.vectorChunkIds(vector, 40));
-    } catch {
-      lists.push([]);
+      const [v] = await this.embedder.embed([question], "query");
+      if (v) {
+        lists.push(this.vectorChunkIds(v, pool));
+        vector = true;
+      }
+    } catch (e) {
+      console.error("query embedding failed, using full-text ranking only:", (e as Error).message);
     }
-    return this.loadChunks(reciprocalRankFusion(lists).slice(0, limit));
+    return { ids: reciprocalRankFusion(lists), vector };
+  }
+
+  /** The chunks Ask sends to Claude. */
+  async retrieve(question: string, limit = 8): Promise<RetrievedChunk[]> {
+    return this.loadChunks((await this.fusedChunkIds(question, 40)).ids.slice(0, limit));
+  }
+
+  /** Ask's retrieval without the model call, keeping at most maxPerNote chunks from any one note. */
+  async hybrid(question: string, limit = 8, maxPerNote = 2): Promise<HybridResult> {
+    if (!question.trim()) return { mode: "hybrid", hits: [] };
+    const { ids, vector } = await this.fusedChunkIds(question, Math.max(40, limit * 4));
+    const perNote = new Map<number, number>();
+    const hits: HybridHit[] = [];
+    for (const c of this.loadChunks(ids)) {
+      const n = perNote.get(c.noteId) ?? 0;
+      if (n >= maxPerNote) continue;
+      perNote.set(c.noteId, n + 1);
+      const sep = c.text.indexOf("\n\n");
+      hits.push({ noteId: c.noteId, kind: c.kind, folderPath: c.folderPath, title: c.title, heading: c.heading, text: sep < 0 ? "" : c.text.slice(sep + 2) });
+      if (hits.length >= limit) break;
+    }
+    return { mode: vector ? "hybrid" : "keyword", hits };
   }
 
   similarNotes(noteId: number, text: string, limit = 8): number[] {
