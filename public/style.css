@@ -2653,10 +2653,13 @@ button.done-toggle:hover {
     display: block;
   }
 
+  /* exactly one screen tall: the tree scrolls (and bounces) inside it, while the header and the
+     bottom bar stay put */
   #sidebar {
     position: static;
-    height: auto;
-    min-height: 100dvh;
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
     border-right: 0;
     padding-top: 14px;
   }
@@ -2696,7 +2699,8 @@ button.done-toggle:hover {
   }
 
   .tree {
-    overflow: visible;
+    overflow: hidden auto;
+    overscroll-behavior-y: contain;
     padding: 2px 14px 12px;
   }
 
