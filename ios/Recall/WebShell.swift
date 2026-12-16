@@ -54,6 +54,8 @@ final class WebShell: NSObject, ObservableObject {
         // Let the page see the safe-area insets via env() (viewport-fit=cover) rather than having the
         // scroll view inset itself.
         webView.scrollView.contentInsetAdjustmentBehavior = .never
+        // No rubber-band bounce past either end of the page: it drags the pinned bottom bar with it.
+        webView.scrollView.bounces = false
         // Edge swipes go back/forward through the app's hash routes, as in Safari.
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsLinkPreview = false

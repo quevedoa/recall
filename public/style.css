@@ -2612,6 +2612,13 @@ button.done-toggle:hover {
     overflow-x: hidden;
   }
 
+  /* no rubber-band bounce past the top or bottom of the page: it drags the pinned bottom bar
+     (and note toolbar) along with the content */
+  html,
+  body {
+    overscroll-behavior-y: none;
+  }
+
   body {
     overflow-x: clip;
   }
