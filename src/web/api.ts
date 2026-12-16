@@ -1,4 +1,4 @@
-import type { Tree, TreeFolder } from "../shared/paths";
+import { findFolderByPath, norm, RANDOM_INFO_FOLDER, randomInfoTitle, type Tree, type TreeFolder } from "../shared/paths";
 
 export interface Backlink {
   id: number;
@@ -68,6 +68,7 @@ export interface Task {
 export type FileTarget =
   | { action: "append_to_note"; noteId: number }
   | { action: "new_note"; folderId: number | null; title: string }
+  | { action: "random_info" }
   | { action: "make_reminder"; tz?: string };
 
 export type Urgency = "gentle" | "normal" | "urgent";
@@ -190,3 +191,39 @@ export const api = {
     }
   },
 };
+
+export async function fileInRandomInfo({ id, body }: Pick<QuickNote, "id" | "body">): Promise<Note | undefined> {
+  try {
+    return (await api.accept(id, { action: "random_info" })).note;
+  } catch (error) {
+    // A server started before this action was added rejects it before making any changes.
+    if (!(error instanceof ApiError && error.status === 400 && error.code === "invalid_request")) throw error;
+  }
+
+  let tree = await api.tree();
+  let folderId = findFolderByPath(tree, RANDOM_INFO_FOLDER);
+  if (folderId == null) {
+    try {
+      folderId = (await api.createFolder(RANDOM_INFO_FOLDER, null)).id;
+    } catch (error) {
+      if (!(error instanceof ApiError && error.code === "folder_exists")) throw error;
+      tree = await api.tree();
+      folderId = findFolderByPath(tree, RANDOM_INFO_FOLDER);
+      if (folderId == null) throw error;
+    }
+  }
+
+  const titles = new Set(tree.notes.filter((note) => note.folderId === folderId).map((note) => norm(note.title)));
+  const base = randomInfoTitle(body);
+  let title = base;
+  let suffix = 2;
+  for (;;) {
+    while (titles.has(norm(title))) title = `${base} (${suffix++})`;
+    try {
+      return (await api.accept(id, { action: "new_note", folderId, title })).note;
+    } catch (error) {
+      if (!(error instanceof ApiError && error.code === "title_taken")) throw error;
+      titles.add(norm(title));
+    }
+  }
+}

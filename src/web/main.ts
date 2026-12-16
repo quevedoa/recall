@@ -1,5 +1,5 @@
 import { dlog, renderDebug } from "./debug";
-import { api, ApiError, type KeywordHit, type Note, type QuickNote, type Status } from "./api";
+import { api, ApiError, fileInRandomInfo, type KeywordHit, type Note, type QuickNote, type Status } from "./api";
 import { createEditor, isDesktop, openExternal, type Editor, type LinkSuggestion } from "./editor";
 import { setupIndenting } from "./indent";
 import { $, act, errorText, h, icon, notice, type Child } from "./ui";
@@ -7,7 +7,7 @@ import { configureTasks, loadTasks, openTaskCount, redrawTasks, renderTasks } fr
 import { configureReminders, dueCount, loadReminders, localTimeZone, openReminderCount, renderReminders, startReminderPolling } from "./reminders";
 import { renderMarkdown } from "../shared/markdown";
 import { fuzzyFilter } from "../shared/fuzzy";
-import { findFolderByPath, folderChain, folderPath, linkTextFor, notePath, resolveLink, splitNotePath, type Tree, type TreeFolder } from "../shared/paths";
+import { findFolderByPath, folderChain, folderPath, linkTextFor, notePath, RANDOM_INFO_FOLDER, resolveLink, splitNotePath, type Tree, type TreeFolder } from "../shared/paths";
 
 
 interface OpenNote {
@@ -68,6 +68,7 @@ const state = {
   panelError: "",
   /** The Inbox quick note whose delete is waiting for confirmation. */
   confirmDeleteQuick: null as number | null,
+  inboxBusy: new Set<number>(),
   drag: null as DragItem | null,
   /** The tree changed during a drag; redraw once it ends. */
   sidebarStale: false,
@@ -162,7 +163,10 @@ async function loadTree() {
 }
 
 async function loadInbox() {
-  state.inbox = (await api.inbox()).items;
+  const { items } = await api.inbox();
+  // Polling should leave the focused control alone while the Inbox is unchanged.
+  if (JSON.stringify(items) === JSON.stringify(state.inbox)) return;
+  state.inbox = items;
   renderSidebar();
   if (route().view === "inbox") renderInboxList();
 }
@@ -1285,18 +1289,19 @@ async function renderNote(id: number) {
   document.getElementById("focus-proxy")?.remove();
 }
 
-function suggestionText(q: QuickNote): string {
-  if (q.status === "dismissed") return "Dismissed. File it manually.";
-  const s = q.suggestion;
-  if (!s) return state.status.triage ? "Finding a place for this…" : "Suggestions are off (no model configured). File it manually.";
-  const reason = s.reason ? ` (${s.reason})` : "";
-  if (s.action === "append_to_note") return `Suggestion: append to "${s.notePath ?? "?"}"${reason}`;
-  if (s.action === "new_note") return `Suggestion: new note "${s.title}" in ${s.folderPath || "top level"}${reason}`;
-  if (s.action === "make_reminder") return `Suggestion: turn into a reminder${reason}`;
-  return `No suggestion${reason}`;
+function suggestionText(s: NonNullable<QuickNote["suggestion"]>): string {
+  if (s.action === "append_to_note") return s.notePath ? `Append to ${s.notePath}` : "Append to an existing note";
+  if (s.action === "new_note") return `Create ${s.title} in ${s.folderPath || "the top level"}`;
+  return "Turn into a reminder";
 }
 
 function startFiling(q: QuickNote, mode: "append" | "new") {
+  if (state.filing?.id === q.id && state.filing.mode === mode) {
+    state.filing = null;
+    renderInboxList();
+    return;
+  }
+  state.confirmDeleteQuick = null;
   state.filing = { id: q.id, mode };
   const s = q.suggestion;
   state.filingDraft =
@@ -1316,6 +1321,8 @@ function startFiling(q: QuickNote, mode: "append" | "new") {
 /** Inline "Append to…" / "New note…" field for one quick note, with the tree's paths as suggestions. */
 function filingForm(q: QuickNote, mode: "append" | "new", done: (fn: () => Promise<unknown>) => Promise<void>): HTMLElement {
   const listId = `filing-options-${q.id}`;
+  const inputId = `filing-input-${q.id}`;
+  const busy = state.inboxBusy.has(q.id);
   const options =
     mode === "append"
       ? state.tree.notes.map((n) => notePath(state.tree, n)).sort()
@@ -1331,23 +1338,22 @@ function filingForm(q: QuickNote, mode: "append" | "new", done: (fn: () => Promi
       if (mode === "append") {
         const n = resolveLink(state.tree, value, null);
         if (!n) throw new Error(`No note "${value}"`);
-        state.filing = null;
         await done(() => api.accept(q.id, { action: "append_to_note", noteId: n.id }));
       } else {
         const { folderPath: fp, title } = splitNotePath(value);
         const folderId = findFolderByPath(state.tree, fp);
         if (folderId === undefined) throw new Error(`No folder "${fp}"`);
         if (!title) throw new Error("Type a title after the folder, e.g. Folder/Title");
-        state.filing = null;
         await done(() => api.accept(q.id, { action: "new_note", folderId, title }));
       }
     });
   const input = h("input", {
     class: "inline-name",
+    id: inputId,
+    disabled: busy,
     value: state.filingDraft,
     list: listId,
     placeholder: mode === "append" ? "Note title or Folder/Title" : "Folder/Title (or just a title for the top level)",
-    "aria-label": mode === "append" ? "Append to which note" : "New note path",
     spellcheck: "false",
     autocomplete: "off",
     oninput: () => (state.filingDraft = input.value),
@@ -1364,8 +1370,8 @@ function filingForm(q: QuickNote, mode: "append" | "new", done: (fn: () => Promi
   return h(
     "div",
     { class: "filing" },
-    h("label", { class: "filing-label" }, mode === "append" ? "Append to" : "New note"),
-    h("div", { class: "filing-row" }, input, h("button", { class: "primary", onclick: submit }, "File"), h("button", { class: "link", onclick: cancel }, "Cancel")),
+    h("label", { class: "filing-label", for: inputId }, mode === "append" ? "Append to note" : "New note path"),
+    h("div", { class: "filing-row" }, input, h("button", { class: "primary", disabled: busy, onclick: submit }, "File"), h("button", { class: "link", disabled: busy, onclick: cancel }, "Cancel")),
     h("datalist", { id: listId }, ...options.map((o) => h("option", { value: o }))),
   );
 }
@@ -1376,6 +1382,7 @@ function renderInboxList() {
   const count = document.getElementById("inbox-count");
   if (count) count.textContent = `${state.inbox.length} quick note${state.inbox.length === 1 ? "" : "s"} waiting to be filed`;
   if (state.filing && !state.inbox.some((q) => q.id === state.filing!.id)) state.filing = null;
+  if (state.confirmDeleteQuick !== null && !state.inbox.some((q) => q.id === state.confirmDeleteQuick)) state.confirmDeleteQuick = null;
   if (!state.inbox.length) {
     list.replaceChildren(h("li", { class: "empty" }, "Inbox is empty."));
     return;
@@ -1386,64 +1393,83 @@ function renderInboxList() {
   const caret = prev ? ([prev.selectionStart, prev.selectionEnd] as const) : null;
   list.replaceChildren(
     ...state.inbox.map((q) => {
-      const actionable = q.suggestion && q.suggestion.action !== "none" && q.status === "inbox";
+      const suggestion = q.status === "inbox" && q.suggestion?.action !== "none" ? q.suggestion : null;
       const pending = !q.suggestion && q.status === "inbox" && state.status.triage;
+      const status = suggestion ? "Suggestion ready" : pending ? "In process" : q.status === "dismissed" ? "Suggestion dismissed" : "Unclassified";
       const filing = state.filing?.id === q.id ? state.filing.mode : null;
       const confirmingDelete = state.confirmDeleteQuick === q.id;
+      const busy = state.inboxBusy.has(q.id);
       const done = async (fn: () => Promise<unknown>) => {
-        await fn();
-        await Promise.all([loadInbox(), loadTree(), loadReminders()]);
+        if (state.inboxBusy.has(q.id)) return;
+        state.inboxBusy.add(q.id);
+        renderInboxList();
+        try {
+          await fn();
+          await Promise.all([loadInbox(), loadTree(), loadReminders()]);
+        } finally {
+          state.inboxBusy.delete(q.id);
+          renderInboxList();
+        }
       };
+      const action = (label: string, glyph: string, onclick: () => unknown, attrs: Record<string, unknown> = {}) =>
+        h("button", { class: "q-action", type: "button", disabled: busy, onclick, ...attrs }, icon(glyph), label);
+      const reminder = () => api.accept(q.id, { action: "make_reminder", tz: localTimeZone() });
+      const dismiss = () => act(() => done(() => api.dismiss(q.id)));
+      const saveRandomInfo = () => act(() => done(async () => {
+        const note = await fileInRandomInfo(q);
+        if (note) {
+          notice(`Saved to ${RANDOM_INFO_FOLDER}`, {
+            actions: [["Open note", () => (location.hash = `#/note/${note.id}`)]],
+            timeout: 6000,
+          });
+        }
+      }));
       return h(
         "li",
-        { class: `q${q.status === "dismissed" ? " dismissed" : ""}` },
+        { class: "q", "aria-busy": busy ? "true" : undefined },
+        h(
+          "header",
+          { class: "q-head" },
+          h("span", { class: `q-status${pending ? " pending" : suggestion ? " ready" : ""}` }, icon(suggestion ? "spark" : pending ? "bolt" : "inbox"), status),
+          h("time", { datetime: new Date(q.createdAt).toISOString() }, stamp(q.createdAt)),
+        ),
         h("article", { class: "markdown", html: renderMarkdown(q.body) }),
-        h("p", { class: `suggestion${actionable ? " has" : ""}${pending ? " pending" : ""}` }, icon(actionable ? "spark" : "bolt"), h("span", {}, suggestionText(q))),
+        suggestion && h(
+          "div",
+          { class: "q-suggestion" },
+          h("div", {}, h("strong", {}, suggestionText(suggestion)), suggestion.reason && h("p", {}, suggestion.reason)),
+          h(
+            "div",
+            { class: "q-actions" },
+            action("Accept", "check", () => act(() => done(suggestion.action === "make_reminder" ? reminder : () => api.accept(q.id))), { class: "q-action primary" }),
+            action("Dismiss suggestion", "x", dismiss),
+          ),
+        ),
+        h(
+          "div",
+          { class: "q-actions q-foot" },
+          action(`Save to ${RANDOM_INFO_FOLDER}`, "folder", saveRandomInfo, { class: "q-action q-save" }),
+          action("Append to…", "link", () => startFiling(q, "append"), { "aria-expanded": String(filing === "append") }),
+          action("New note…", "note", () => startFiling(q, "new"), { "aria-expanded": String(filing === "new") }),
+          suggestion?.action !== "make_reminder" && action("Reminder", "bell", () => act(() => done(reminder))),
+          pending && action("Skip suggestion", "x", dismiss),
+          action("Delete", "trash", () => {
+            state.filing = null;
+            state.confirmDeleteQuick = confirmingDelete ? null : q.id;
+            renderInboxList();
+          }, { class: "q-action q-delete", "aria-expanded": String(confirmingDelete) }),
+        ),
         filing && filingForm(q, filing, done),
-        confirmingDelete &&
+        confirmingDelete && !busy &&
           confirmPanel(
             "Delete this quick note?",
             "Delete",
-            async () => {
-              state.confirmDeleteQuick = null;
-              await done(() => api.deleteNote(q.id));
-            },
+            () => done(() => api.deleteNote(q.id)),
             () => {
               state.confirmDeleteQuick = null;
               renderInboxList();
             },
           ),
-        h(
-          "div",
-          { class: "q-foot" },
-          h("time", {}, stamp(q.createdAt)),
-          actionable &&
-            h(
-              "button",
-              {
-                class: "link accept",
-                onclick: () =>
-                  act(() => done(() => api.accept(q.id, q.suggestion?.action === "make_reminder" ? { action: "make_reminder", tz: localTimeZone() } : undefined))),
-              },
-              "Accept",
-            ),
-          q.status === "inbox" && h("button", { class: "link", onclick: () => act(() => done(() => api.dismiss(q.id))) }, "Dismiss"),
-          h("button", { class: `link${filing === "append" ? " on" : ""}`, onclick: () => startFiling(q, "append") }, "Append to…"),
-          h("button", { class: `link${filing === "new" ? " on" : ""}`, onclick: () => startFiling(q, "new") }, "New note…"),
-          q.suggestion?.action !== "make_reminder" &&
-            h("button", { class: "link", onclick: () => act(() => done(() => api.accept(q.id, { action: "make_reminder", tz: localTimeZone() }))) }, "Reminder"),
-          h(
-            "button",
-            {
-              class: `link danger${confirmingDelete ? " on" : ""}`,
-              onclick: () => {
-                state.confirmDeleteQuick = confirmingDelete ? null : q.id;
-                renderInboxList();
-              },
-            },
-            "Delete",
-          ),
-        ),
       );
     }),
   );

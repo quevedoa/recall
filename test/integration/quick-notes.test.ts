@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { fileInRandomInfo } from "../../src/web/api";
 import { FakeModel, setup } from "../helpers";
 
 describe("quick notes", () => {
@@ -59,6 +60,52 @@ describe("quick notes", () => {
     const res = await call("POST", `/api/quick-notes/${q.id}/accept`);
     expect(res.json.note).toMatchObject({ id: q.id, kind: "note", folderId: f.id, title: "Trip", path: "Travel/Trip" });
     expect((await call("GET", "/api/tree")).json.notes).toEqual([{ id: q.id, folderId: f.id, title: "Trip" }]);
+  });
+
+  it("files unclassified captures into Random Info with their original Markdown and unique titles", async () => {
+    const { ctx, call } = setup();
+    const body = "- [ ] Pool hours\n\nOpen daily from 7am to 8pm.";
+    const first = (await call("POST", "/api/quick-notes", { body })).json;
+    const second = (await call("POST", "/api/quick-notes", { body: "# Pool hours\n\nLast entry at 7:30pm." })).json;
+    const target = { action: "random_info" };
+    expect((await call("GET", "/api/tree")).json.folders).toEqual([]);
+    await ctx.loop.tick();
+
+    const saved = await call("POST", `/api/quick-notes/${first.id}/accept`, target);
+    expect(saved.status).toBe(200);
+    expect(saved.json.note).toMatchObject({ id: first.id, kind: "note", path: "Random Info/Pool hours", body });
+    expect((await call("POST", `/api/quick-notes/${first.id}/accept`, target)).status).toBe(404);
+
+    await call("POST", `/api/quick-notes/${second.id}/dismiss`);
+    const another = await call("POST", `/api/quick-notes/${second.id}/accept`, target);
+    expect(another.json.note).toMatchObject({ id: second.id, folderId: saved.json.note.folderId, path: "Random Info/Pool hours (2)" });
+    expect((await call("GET", "/api/tree")).json.folders).toMatchObject([{ name: "Random Info", parentId: null }]);
+    expect((await call("GET", "/api/quick-notes")).json.items).toEqual([]);
+    await ctx.loop.tick();
+    expect((await call("GET", "/api/search?q=daily")).json.hits[0]).toMatchObject({ noteId: first.id, kind: "note", path: "Random Info/Pool hours" });
+  });
+
+  it("files into Random Info when the running server rejects the new action", async () => {
+    const { app, call } = setup();
+    const first = (await call("POST", "/api/quick-notes", { body: "- [ ] Pool hours\n\nOpen from 7am." })).json;
+    const second = (await call("POST", "/api/quick-notes", { body: "# Pool hours\n\nCloses at 8pm." })).json;
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (path, init) => {
+      if (typeof init?.body === "string" && JSON.parse(init.body).action === "random_info") {
+        return Response.json({ error: "invalid_request", message: "Invalid discriminator value. Expected 'append_to_note' | 'new_note' | 'make_reminder'" }, { status: 400 });
+      }
+      return app.request(String(path), init);
+    });
+
+    try {
+      const [saved, another] = await Promise.all([fileInRandomInfo(first), fileInRandomInfo(second)]);
+      expect(saved).toMatchObject({ id: first.id, body: first.body });
+      expect(another).toMatchObject({ id: second.id, body: second.body, folderId: saved?.folderId });
+      expect([saved?.path, another?.path].sort()).toEqual(["Random Info/Pool hours", "Random Info/Pool hours (2)"]);
+      expect((await call("GET", "/api/tree")).json.folders).toMatchObject([{ name: "Random Info", parentId: null }]);
+      expect((await call("GET", "/api/quick-notes")).json.items).toEqual([]);
+    } finally {
+      fetch.mockRestore();
+    }
   });
 
   it("re-checks the target on accept", async () => {

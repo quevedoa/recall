@@ -1187,7 +1187,9 @@ input.title::placeholder {
   background: var(--bg0);
 }
 
-.inbox {
+ul.inbox {
+  display: grid;
+  gap: 14px;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -1200,68 +1202,124 @@ input.title::placeholder {
 }
 
 .q {
-  padding: 12px 0;
-  border-bottom: 1px solid var(--line);
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg0h);
   color: var(--fg);
+}
+
+.q-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin-bottom: 12px;
+}
+
+.q-head time {
+  font: 400 11px/1.6 var(--mono);
+  color: var(--fg4);
+}
+
+.q-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--bg0s);
+  color: var(--fg4);
+  font: 600 12px/1.5 var(--ui);
+}
+
+.q-status svg {
+  width: 14px;
+  height: 14px;
+}
+
+.q-status.pending {
+  color: var(--orange);
+}
+
+.q-status.ready {
+  background: var(--cite);
+  color: var(--blue);
 }
 
 .q .markdown {
   font-size: 15px;
   line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 
-.q.dismissed .markdown {
+.q-suggestion {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-top: 12px;
+  border-radius: 8px;
+  background: var(--bg0s);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.q-suggestion p {
+  margin: 2px 0 0;
   color: var(--fg3);
 }
 
-.suggestion {
+.q-actions {
   display: flex;
-  gap: 7px;
-  align-items: flex-start;
-  margin: 8px 0 0;
-  font-size: 12.5px;
-  color: var(--fg4);
-  line-height: 1.45;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
-.suggestion svg {
-  width: 12px;
-  height: 12px;
-  margin-top: 2px;
-  color: var(--bg3);
-  stroke-width: 2.2;
+.q-foot {
+  padding-top: 12px;
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
 }
 
-.suggestion.has {
-  color: var(--fg2);
+.q-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 5px 9px;
+  background: var(--bg0s);
+  font-size: 12px;
+  font-weight: 500;
 }
 
-.suggestion.has svg {
-  color: var(--orange);
+.q-action[aria-expanded="true"],
+.q-save {
+  background: var(--cite);
+  color: var(--blue);
+  font-weight: 600;
 }
 
-.suggestion.pending span {
-  animation: pulse 1.6s ease-in-out infinite;
+.q-save:hover {
+  background: var(--select);
+}
+
+.q-delete {
+  margin-left: auto;
+}
+
+.q-delete:hover,
+.q-delete[aria-expanded="true"] {
+  color: var(--red);
 }
 
 @keyframes pulse {
   50% {
     opacity: 0.45;
   }
-}
-
-.q-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 14px;
-  margin-top: 6px;
-  font-size: 12px;
-}
-
-.q-foot button.link.on {
-  color: var(--blue);
-  font-weight: 600;
 }
 
 /* inline "Append to…" / "New note…" */
@@ -1313,26 +1371,6 @@ input.title::placeholder {
 
 .filing-row button.primary {
   padding: 5px 14px;
-}
-
-.q-foot time {
-  font: 400 10.5px/1.6 var(--mono);
-  color: var(--gray);
-  margin-right: auto;
-}
-
-.q-foot button.link {
-  padding: 2px 0;
-  color: var(--fg3);
-}
-
-.q-foot button.accept {
-  color: var(--orange);
-  font-weight: 600;
-}
-
-.q-foot button.accept:hover {
-  color: var(--orange-b);
 }
 
 /* ───────── reminders ───────── */
@@ -2912,23 +2950,26 @@ button.done-toggle:hover {
   }
 
   .q {
-    padding: 14px 0;
+    padding: 12px;
   }
 
   .q-foot {
-    gap: 2px 18px;
-    font-size: 14px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .q-foot time {
-    flex-basis: 100%;
-    margin: 0 0 2px;
-    font-size: 11.5px;
+  .q-action {
+    min-height: 44px;
+    font-size: 13px;
   }
 
-  .q-foot button.link {
-    min-height: 36px;
-    padding: 4px 0;
+  .q-save {
+    grid-column: 1 / -1;
+  }
+
+  .q-delete {
+    grid-column: 2;
+    margin-left: 0;
   }
 
   .filing-row {

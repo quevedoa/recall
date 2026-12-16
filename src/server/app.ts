@@ -24,6 +24,7 @@ const Accept = z
   .discriminatedUnion("action", [
     z.object({ action: z.literal("append_to_note"), noteId: Id }),
     z.object({ action: z.literal("new_note"), folderId: NullableId.default(null), title: z.string() }),
+    z.object({ action: z.literal("random_info") }),
     z.object({ action: z.literal("make_reminder"), tz: z.string().optional() }),
   ])
   .optional();

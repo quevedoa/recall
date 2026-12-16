@@ -18,6 +18,18 @@ export interface Tree {
 
 const INVALID_NAME = /[\/\[\]|\n\r]/;
 
+export const RANDOM_INFO_FOLDER = "Random Info";
+
+export function randomInfoTitle(body: string): string {
+  const firstLine = body.trim().split(/\r?\n/, 1)[0]!;
+  const preview = firstLine
+    .replace(/^(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)(?:\[[ xX]\]\s+)?/, "")
+    .replace(/[\p{Cc}/\[\]|`*_]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return preview.match(/^.{1,80}/u)?.[0]?.trimEnd() || "Quick note";
+}
+
 export const norm = (s: string) => s.trim().toLowerCase();
 
 export function isValidName(name: string): boolean {

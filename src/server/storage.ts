@@ -7,6 +7,8 @@ import {
   linkTextFor,
   norm,
   notePath,
+  RANDOM_INFO_FOLDER,
+  randomInfoTitle,
   resolveLink,
   type Tree,
   type TreeFolder,
@@ -92,7 +94,7 @@ export interface QuickNote {
   };
 }
 
-export type FileTarget = { action: "append_to_note"; noteId: number } | { action: "new_note"; folderId: number | null; title: string };
+type FileTarget = { action: "append_to_note"; noteId: number } | { action: "new_note"; folderId: number | null; title: string };
 
 export interface SaveInput {
   version: number;
@@ -497,17 +499,29 @@ export class Storage {
     return this.getQuickNote(id);
   }
 
-  acceptQuickNote(id: number, override?: FileTarget): { action: FileTarget["action"]; note: Note } {
+  private randomInfoTarget(rec: NoteRecord): FileTarget {
+    const existing = this.db
+      .prepare("SELECT id FROM folders WHERE parent_id IS NULL AND name = ? COLLATE NOCASE")
+      .get(RANDOM_INFO_FOLDER) as { id: number } | undefined;
+    const folderId = existing?.id ?? this.createFolder({ name: RANDOM_INFO_FOLDER, parentId: null }).id;
+    const base = randomInfoTitle(rec.body_md);
+    const taken = this.db.prepare("SELECT 1 FROM notes WHERE folder_id = ? AND title = ? COLLATE NOCASE AND kind = 'note'");
+    let title = base;
+    for (let n = 2; taken.get(folderId, title); n++) title = `${base} (${n})`;
+    return { action: "new_note", folderId, title };
+  }
+
+  acceptQuickNote(id: number, override?: FileTarget | { action: "random_info" }): { action: FileTarget["action"]; note: Note } {
     return this.tx(() => {
       const rec = this.getRecord(id);
       if (!rec || rec.kind !== "quick" || rec.quick_status === "filed") throw new AppError(404, "quick_note_not_found", `Quick note ${id} not found`);
-      const target: FileTarget | null =
-        override ??
-        (rec.suggested_action === "append_to_note" && rec.suggested_note_id !== null
+      const suggested: FileTarget | null =
+        rec.suggested_action === "append_to_note" && rec.suggested_note_id !== null
           ? { action: "append_to_note", noteId: rec.suggested_note_id }
           : rec.suggested_action === "new_note" && rec.suggested_title
             ? { action: "new_note", folderId: rec.suggested_folder_id, title: rec.suggested_title }
-            : null);
+            : null;
+      const target = override?.action === "random_info" ? this.randomInfoTarget(rec) : (override ?? suggested);
       if (!target) throw new AppError(400, "no_suggestion", "There is no suggestion to accept");
       const now = Date.now();
       if (target.action === "append_to_note") {
