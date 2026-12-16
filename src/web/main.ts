@@ -23,13 +23,13 @@ interface OpenNote {
 type Editing =
   | { kind: "rename-folder"; id: number }
   | { kind: "rename-note"; id: number }
-  | { kind: "new-folder"; parentId: number | null }
-  | { kind: "new-note"; parentId: number | null };
+  | { kind: "new-folder"; parentId: number | null };
 
 /** An inline panel open under a tree row: picking a destination, or confirming a delete. */
 type TreePanel =
   | { kind: "move-folder"; id: number }
   | { kind: "move-note"; id: number }
+  | { kind: "delete-note"; id: number }
   | { kind: "delete-folder"; id: number; contents?: { folders: number; notes: number } };
 
 interface DragItem {
@@ -352,7 +352,7 @@ function renderSidebar() {
     h(
       "div",
       { class: "nav-foot" },
-      h("button", { class: "link", onclick: () => startEditing({ kind: "new-note", parentId: null }) }, icon("plus"), "New note"),
+      h("button", { class: "link", onclick: () => newNote(null) }, icon("plus"), "New note"),
       h("button", { class: "link", onclick: () => startEditing({ kind: "new-folder", parentId: null }) }, icon("folder-plus"), "New folder"),
       h("button", { class: "link quick", onclick: quickNote }, icon("bolt"), "Quick note"),
       h("button", { class: "link remind", onclick: newReminder }, icon("bell"), "Reminder"),
@@ -481,7 +481,7 @@ function startEditing(editing: Editing, draft = "") {
   state.editing = editing;
   state.draft = draft;
   state.editFocus = true;
-  if ((editing.kind === "new-folder" || editing.kind === "new-note") && editing.parentId !== null) expand(editing.parentId);
+  if (editing.kind === "new-folder" && editing.parentId !== null) expand(editing.parentId);
   renderSidebar();
 }
 
@@ -490,7 +490,7 @@ function openPanel(panel: TreePanel, draft = "") {
   state.panel = panel;
   state.panelDraft = draft;
   state.panelError = "";
-  state.editFocus = panel.kind !== "delete-folder";
+  state.editFocus = panel.kind !== "delete-folder" && panel.kind !== "delete-note";
   renderSidebar();
 }
 
@@ -600,14 +600,9 @@ async function renameNote(id: number, title: string) {
   await afterStructureChange();
 }
 
-/** A not-yet-created folder or note, shown as a row with a name field. */
-function draftRow(kind: "folder" | "note", parentId: number | null): HTMLElement {
-  return h(
-    "div",
-    { class: `row ${kind} renaming draft` },
-    kind === "folder" ? icon("chev", "tw none") : icon("note", "t"),
-    nameInput(kind === "folder" ? "Folder name" : "Note title", "", (name) => (kind === "folder" ? newFolder(parentId, name) : newNote(parentId, name))),
-  );
+/** A not-yet-created folder, shown as a row with a name field. */
+function draftRow(kind: "folder", parentId: number | null): HTMLElement {
+  return h("div", { class: `row ${kind} renaming draft` }, icon("chev", "tw none"), nameInput("Folder name", "", (name) => newFolder(parentId, name)));
 }
 
 function dragSource(el: HTMLElement, item: DragItem) {
@@ -724,7 +719,7 @@ function renderFolder(parentId: number | null): HTMLElement {
   for (const f of state.tree.folders.filter((x) => x.parentId === parentId)) {
     const open = state.expanded.has(f.id);
     const count = state.tree.folders.filter((x) => x.parentId === f.id).length + state.tree.notes.filter((x) => x.folderId === f.id).length;
-    const hasDraft = editingMatches("new-folder", f.id) || editingMatches("new-note", f.id);
+    const hasDraft = editingMatches("new-folder", f.id);
     const renaming = editingMatches("rename-folder", f.id);
     const toggle = () => {
       if (open) state.expanded.delete(f.id);
@@ -768,7 +763,7 @@ function renderFolder(parentId: number | null): HTMLElement {
         h(
           "span",
           { class: "actions" },
-          iconButton("plus", "New note here", () => startEditing({ kind: "new-note", parentId: f.id })),
+          iconButton("plus", "New note here", () => newNote(f.id)),
           iconButton("folder-plus", "New subfolder", () => startEditing({ kind: "new-folder", parentId: f.id })),
           iconButton("pen", "Rename folder", () => startEditing({ kind: "rename-folder", id: f.id }, f.name)),
           iconButton("move", "Move folder", () => openPanel({ kind: "move-folder", id: f.id }, folderPath(state.tree, f.parentId))),
@@ -781,7 +776,7 @@ function renderFolder(parentId: number | null): HTMLElement {
       state.rowMenu === `f${f.id}` &&
       !renaming &&
       rowStrip(
-        ["plus", "Note", () => startEditing({ kind: "new-note", parentId: f.id })],
+        ["plus", "Note", () => newNote(f.id)],
         ["folder-plus", "Subfolder", () => startEditing({ kind: "new-folder", parentId: f.id })],
         ["pen", "Rename", () => startEditing({ kind: "rename-folder", id: f.id }, f.name)],
         ["move", "Move", () => openPanel({ kind: "move-folder", id: f.id }, folderPath(state.tree, f.parentId))],
@@ -791,7 +786,6 @@ function renderFolder(parentId: number | null): HTMLElement {
     box.append(h("div", { class: `node${open ? " open" : ""}` }, row, strip, panel, open && (count > 0 || hasDraft) && renderFolder(f.id)));
   }
   if (editingMatches("new-folder", parentId)) box.append(draftRow("folder", parentId));
-  if (editingMatches("new-note", parentId)) box.append(draftRow("note", parentId));
   for (const n of state.tree.notes.filter((x) => x.folderId === parentId)) {
     const active = r.view === "note" && r.id === n.id;
     if (editingMatches("rename-note", n.id)) {
@@ -826,6 +820,7 @@ function renderFolder(parentId: number | null): HTMLElement {
         { class: "actions" },
         iconButton("pen", "Rename note", () => startEditing({ kind: "rename-note", id: n.id }, n.title)),
         iconButton("move", "Move note", () => openPanel({ kind: "move-note", id: n.id }, folderPath(state.tree, n.folderId))),
+        iconButton("trash", "Delete note", () => openPanel({ kind: "delete-note", id: n.id })),
       ),
       moreButton(`n${n.id}`),
     );
@@ -836,6 +831,7 @@ function renderFolder(parentId: number | null): HTMLElement {
         rowStrip(
           ["pen", "Rename", () => startEditing({ kind: "rename-note", id: n.id }, n.title)],
           ["move", "Move", () => openPanel({ kind: "move-note", id: n.id }, folderPath(state.tree, n.folderId))],
+          ["trash", "Delete", () => openPanel({ kind: "delete-note", id: n.id }), "danger"],
         ),
       );
     }
@@ -845,6 +841,9 @@ function renderFolder(parentId: number | null): HTMLElement {
           if (folderId !== n.folderId) await moveNoteTo(n.id, folderId);
         }),
       );
+    }
+    if (panelFor("delete-note", n.id)) {
+      box.append(confirmPanel(`Delete "${n.title}"? This can't be undone.`, "Delete note", () => deleteNote(n.id), closePanel));
     }
   }
   return box;
@@ -877,10 +876,64 @@ function newReminder(e?: Event) {
   location.hash = "#/reminders";
 }
 
-async function newNote(folderId: number | null, title: string) {
+/** Title given to a new note whose title is left empty. */
+const UNTITLED = "Unknown";
+/** The note just made by "New note": it opens with an empty title field until the user names it. */
+let freshNoteId: number | null = null;
+
+/**
+ * Create a note straight away and open it with the cursor in an empty title. It is saved as "Unknown"
+ * (or "Unknown 2", … if that's taken in the folder) and keeps that name unless a title is typed.
+ */
+function newNote(folderId: number | null) {
+  // Phones only raise the keyboard for a focus inside the tap; hold it on a stand-in until the title field exists.
+  const proxy = h("input", { id: "focus-proxy", class: "focus-proxy", "aria-hidden": "true", tabindex: "-1" });
+  document.body.append(proxy);
+  proxy.focus({ preventScroll: true });
+  setTimeout(() => proxy.remove(), 3000);
+  state.rowMenu = null;
+  return act(async () => {
+    const taken = new Set(state.tree.notes.filter((n) => n.folderId === folderId).map((n) => n.title.toLowerCase()));
+    let i = 1;
+    const name = () => (i === 1 ? UNTITLED : `${UNTITLED} ${i}`);
+    while (taken.has(name().toLowerCase())) i++;
+    let note: Note | undefined;
+    for (; !note; i++) {
+      try {
+        note = await api.createNote(name(), folderId);
+      } catch (e) {
+        if (!(e instanceof ApiError && e.code === "title_taken") || i > 50) throw e;
+      }
+    }
+    freshNoteId = note.id;
+    if (folderId !== null) expand(folderId);
+    await loadTree();
+    location.hash = `#/note/${note.id}`;
+  });
+}
+
+/** Create a note with a known title (from a [[link]] to a missing note) and open it. */
+async function createNamedNote(folderId: number | null, title: string) {
   const note = await api.createNote(title, folderId);
   await loadTree();
   location.hash = `#/note/${note.id}`;
+}
+
+async function deleteNote(id: number) {
+  const c = current;
+  if (c && c.note.id === id) {
+    window.clearTimeout(c.timer);
+    c.dirty = false;
+  }
+  await api.deleteNote(id);
+  state.panel = null;
+  if (c && c.note.id === id) {
+    await leaveNote();
+    await loadTree();
+    location.hash = "#/";
+  } else {
+    await afterStructureChange();
+  }
 }
 
 async function newFolder(parentId: number | null, name: string) {
@@ -1033,7 +1086,11 @@ async function renderNote(id: number) {
     return;
   }
   const crumbs = h("span", { class: "crumbs" });
-  const title = h("input", { class: "title", value: note.title ?? "", "aria-label": "Title", spellcheck: "false" });
+  // A note just made by "New note" shows an empty title (it's saved as "Unknown" until named).
+  let fresh = freshNoteId === note.id;
+  freshNoteId = null;
+  const shownTitle = () => (fresh ? "" : (c.note.title ?? ""));
+  const title = h("input", { class: "title", value: fresh ? "" : (note.title ?? ""), placeholder: UNTITLED, "aria-label": "Title", spellcheck: "false" });
   const saveStatus = h("span", { class: "save-status" });
   const edited = h("span", {});
   const linkCount = h("span", {});
@@ -1065,7 +1122,7 @@ async function renderNote(id: number) {
       const folder = folderPath(state.tree, c.note.folderId);
       crumbs.replaceChildren(folder ? `${folder.split("/").join(" / ")} / ` : "Top level / ", h("b", {}, c.note.title ?? ""));
       back.querySelector(".back-label")!.textContent = folder ? folder.split("/").pop()! : "Notes";
-      if (document.activeElement !== title) title.value = c.note.title ?? "";
+      if (document.activeElement !== title) title.value = shownTitle();
       edited.textContent = `edited ${timeAgo(c.note.updatedAt)}`;
       const n = c.note.backlinks.length;
       linkCount.textContent = `${n} backlink${n === 1 ? "" : "s"}`;
@@ -1092,11 +1149,12 @@ async function renderNote(id: number) {
     act(async () => {
       const t = title.value.trim();
       if (!t || t === c.note.title) {
-        title.value = c.note.title ?? "";
+        title.value = shownTitle();
         return;
       }
       await flush(c);
       c.note = await api.saveNote(c.note.id, { version: c.note.version, title: t });
+      fresh = false;
       c.setStatus("Renamed");
       await loadTree();
       c.refresh();
@@ -1218,8 +1276,13 @@ async function renderNote(id: number) {
     [backlinks],
   );
   c.refresh();
+  if (fresh && noteMode.editing) {
+    title.focus();
+    revealAboveKeyboard(title);
+  }
   // Focusing shows the cursor line as raw markdown, so only do it when there is nothing to render yet.
-  if (!note.body.trim() && noteMode.editing) c.editor.focus();
+  else if (!note.body.trim() && noteMode.editing) c.editor.focus();
+  document.getElementById("focus-proxy")?.remove();
 }
 
 function suggestionText(q: QuickNote): string {
@@ -1474,7 +1537,7 @@ async function renderHome() {
           "div",
           { class: "home-actions" },
           h("button", { class: "card", onclick: () => openSearch() }, icon("search"), h("b", {}, state.status.ask ? "Search or ask" : "Search"), h("span", {}, "Press / anywhere")),
-          h("button", { class: "card", onclick: () => startEditing({ kind: "new-note", parentId: null }) }, icon("plus"), h("b", {}, "New note"), h("span", {}, "At the top level")),
+          h("button", { class: "card", onclick: () => newNote(null) }, icon("plus"), h("b", {}, "New note"), h("span", {}, "At the top level")),
           h(
             "a",
             { class: "card rem-card", href: "#/reminders", onclick: newReminder },
@@ -1828,7 +1891,7 @@ function openWikiLink(target: string) {
     notice(`"${target}" does not exist, and there is no folder "${fp}" to create it in.`, { tone: "err" });
     return;
   }
-  notice(`"${target}" does not exist yet.`, { actions: [["Create it", () => act(() => newNote(folderId, title)), "primary"]] });
+  notice(`"${target}" does not exist yet.`, { actions: [["Create it", () => act(() => createNamedNote(folderId, title)), "primary"]] });
 }
 
 async function refreshAll() {
