@@ -229,6 +229,7 @@ Plain HTTP with JSON, served from the same origin as the web app.
 |---|---|
 | `GET /api/tree` | All folders and note titles, no bodies |
 | `GET / PUT / DELETE /api/notes/:id`, `POST /api/notes` | Read, save, delete, create; the read includes backlinks |
+| `POST /api/notes/:id/append` | Append `text` to a note without a version check (for scripts and assistants); `separator` `auto` (default: nothing for an empty note, else a blank line) or `none`. Bumps the version and returns the note as the read does; 404 for a quick note |
 | `POST / PATCH / DELETE /api/folders` | Create, rename or move, delete |
 | `GET /api/search?q=` | Keyword hits with snippets |
 | `POST /api/ask` | Streamed answer with citations |

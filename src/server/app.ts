@@ -12,6 +12,10 @@ const NullableId = Id.nullable();
 
 const CreateNote = z.object({ title: z.string(), folderId: NullableId.default(null), body: z.string().default("") });
 const SaveNote = z.object({ version: z.number().int(), title: z.string().optional(), folderId: NullableId.optional(), body: z.string().optional() });
+const AppendNote = z.object({
+  text: z.string().refine((s) => s.trim() !== "", "text must not be empty"),
+  separator: z.enum(["auto", "none"]).default("auto"),
+});
 const CreateFolder = z.object({ name: z.string(), parentId: NullableId.default(null), position: z.number().int().optional() });
 const UpdateFolder = z.object({ name: z.string().optional(), parentId: NullableId.optional(), position: z.number().int().optional() });
 const Ask = z.object({ question: z.string().trim().min(1) });
@@ -73,6 +77,11 @@ export function createApp(ctx: AppContext, auth: AuthPolicy = tailnetOnly): Hono
   app.post("/api/notes", async (c) => c.json(storage.createNote(await body(c, CreateNote)), 201));
   app.get("/api/notes/:id", (c) => c.json(storage.getNote(param(c))));
   app.put("/api/notes/:id", async (c) => c.json(storage.saveNote(param(c), await body(c, SaveNote))));
+  app.post("/api/notes/:id/append", async (c) => {
+    const id = param(c);
+    const { text, separator } = await body(c, AppendNote);
+    return c.json(storage.appendToNote(id, text, separator));
+  });
   app.delete("/api/notes/:id", (c) => {
     storage.deleteNote(param(c));
     return c.body(null, 204);

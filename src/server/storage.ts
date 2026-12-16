@@ -96,6 +96,11 @@ function cleanName(name: string, what: string): string {
   return name.trim();
 }
 
+/** What goes between a note's body and text appended to it: nothing for an empty body, else a blank line. */
+export function appendSeparator(body: string): string {
+  return body === "" ? "" : body.endsWith("\n") ? "\n" : "\n\n";
+}
+
 function isUnique(e: unknown): boolean {
   return (e as { code?: string }).code === "SQLITE_CONSTRAINT_UNIQUE";
 }
@@ -286,6 +291,24 @@ export class Storage {
     });
   }
 
+  /** Appends text to a normal note without a version check; bumps the version like a save. */
+  appendToNote(id: number, text: string, separator: "auto" | "none" = "auto"): Note {
+    return this.tx(() => {
+      const rec = this.getRecord(id);
+      if (!rec || rec.kind !== "note") throw new AppError(404, "note_not_found", `Note ${id} not found`);
+      this.writeAppend(rec, (separator === "auto" ? appendSeparator(rec.body_md) : "") + text, Date.now());
+      return this.getNote(id);
+    });
+  }
+
+  /** Call inside a transaction. The updated_at bump makes the background loop reindex the note. */
+  private writeAppend(dest: NoteRecord, suffix: string, now: number): void {
+    this.db
+      .prepare("UPDATE notes SET body_md = ?, version = version + 1, updated_at = max(?, updated_at + 1) WHERE id = ?")
+      .run(dest.body_md + suffix, now, dest.id);
+    this.refreshLinks(dest.id);
+  }
+
   deleteNote(id: number): void {
     this.requireRecord(id);
     this.db.prepare("DELETE FROM notes WHERE id = ?").run(id);
@@ -463,11 +486,7 @@ export class Storage {
       if (target.action === "append_to_note") {
         const dest = this.getRecord(target.noteId);
         if (!dest || dest.kind !== "note") throw new AppError(409, "target_gone", "The suggested note no longer exists");
-        const sep = dest.body_md === "" ? "" : dest.body_md.endsWith("\n") ? "\n" : "\n\n";
-        this.db
-          .prepare("UPDATE notes SET body_md = ?, version = version + 1, updated_at = max(?, updated_at + 1) WHERE id = ?")
-          .run(dest.body_md + sep + rec.body_md, now, dest.id);
-        this.refreshLinks(dest.id);
+        this.writeAppend(dest, appendSeparator(dest.body_md) + rec.body_md, now);
         this.db.prepare("UPDATE notes SET quick_status = 'filed', filed_into_note_id = ?, indexed_at = updated_at WHERE id = ?").run(dest.id, id);
         this.db.prepare("DELETE FROM chunks WHERE note_id = ?").run(id);
         this.db.prepare("DELETE FROM links WHERE source_note_id = ?").run(id);

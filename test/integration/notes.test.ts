@@ -99,6 +99,65 @@ describe("notes", () => {
     expect((await call("GET", `/api/notes/${again.id}`)).json.backlinks).toHaveLength(1);
   });
 
+  describe("append", () => {
+    const append = (call: ReturnType<typeof setup>["call"], id: number, payload: unknown) => call("POST", `/api/notes/${id}/append`, payload);
+
+    it("appends to an empty note without a separator", async () => {
+      const { call } = setup();
+      const n = (await call("POST", "/api/notes", { title: "Empty" })).json;
+      const res = await append(call, n.id, { text: "first line" });
+      expect(res.status).toBe(200);
+      expect(res.json).toEqual((await call("GET", `/api/notes/${n.id}`)).json);
+      expect(res.json).toMatchObject({ id: n.id, body: "first line", version: 2 });
+    });
+
+    it("adds one newline after a trailing newline and a blank line otherwise", async () => {
+      const { call } = setup();
+      const nl = (await call("POST", "/api/notes", { title: "NL", body: "one\n" })).json;
+      expect((await append(call, nl.id, { text: "two" })).json.body).toBe("one\n\ntwo");
+      const bare = (await call("POST", "/api/notes", { title: "Bare", body: "one" })).json;
+      expect((await append(call, bare.id, { text: "two" })).json.body).toBe("one\n\ntwo");
+      expect((await append(call, bare.id, { text: " three", separator: "none" })).json.body).toBe("one\n\ntwo three");
+    });
+
+    it("bumps the version and updated_at so a stale save conflicts and the note is reindexed", async () => {
+      const { ctx, call } = setup();
+      const n = (await call("POST", "/api/notes", { title: "V", body: "start" })).json;
+      await ctx.loop.tick();
+      const res = (await append(call, n.id, { text: "zebracorn" })).json;
+      expect(res.version).toBe(2);
+      expect(res.updatedAt).toBeGreaterThan(n.updatedAt);
+      expect((await append(call, n.id, { text: "more" })).json.version).toBe(3);
+      expect((await call("PUT", `/api/notes/${n.id}`, { version: 1, body: "x" })).status).toBe(409);
+      await ctx.loop.tick();
+      expect((await call("GET", "/api/search?q=zebracorn")).json.hits[0]).toMatchObject({ noteId: n.id });
+    });
+
+    it("turns links in the appended text into backlinks", async () => {
+      const { call } = setup();
+      const a = (await call("POST", "/api/notes", { title: "A", body: "intro" })).json;
+      const b = (await call("POST", "/api/notes", { title: "B" })).json;
+      expect((await call("GET", `/api/notes/${b.id}`)).json.backlinks).toEqual([]);
+      await append(call, a.id, { text: "see [[B]]" });
+      expect((await call("GET", `/api/notes/${b.id}`)).json.backlinks).toEqual([{ id: a.id, kind: "note", title: "A", path: "A" }]);
+    });
+
+    it("404s for a missing note or a quick note and 400s for blank text", async () => {
+      const { call } = setup();
+      const q = (await call("POST", "/api/quick-notes", { body: "captured" })).json;
+      const res = await append(call, q.id, { text: "more" });
+      expect(res.status).toBe(404);
+      expect(res.json.error).toBe("note_not_found");
+      expect((await call("GET", `/api/quick-notes`)).json.items[0].body).toBe("captured");
+      expect((await append(call, 999, { text: "more" })).status).toBe(404);
+      const n = (await call("POST", "/api/notes", { title: "N" })).json;
+      expect((await append(call, n.id, { text: "  \n " })).status).toBe(400);
+      expect((await append(call, n.id, {})).status).toBe(400);
+      expect((await append(call, n.id, { text: "x", separator: "comma" })).status).toBe(400);
+      expect((await call("GET", `/api/notes/${n.id}`)).json.version).toBe(1);
+    });
+  });
+
   it("validates input and ids", async () => {
     const { call } = setup();
     expect((await call("GET", "/api/notes/abc")).status).toBe(400);
