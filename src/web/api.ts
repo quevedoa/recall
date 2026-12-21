@@ -125,12 +125,13 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+async function request<T>(method: string, url: string, body?: unknown, signal?: AbortSignal, keepalive = false): Promise<T> {
   const res = await fetch(url, {
     method,
     headers: body === undefined ? undefined : { "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal,
+    keepalive,
   });
   if (res.status === 204) return undefined as T;
   const json = await res.json().catch(() => ({}));
@@ -143,8 +144,8 @@ export const api = {
   tree: () => request<Tree>("GET", "/api/tree"),
   note: (id: number) => request<Note>("GET", `/api/notes/${id}`),
   createNote: (title: string, folderId: number | null, body = "") => request<Note>("POST", "/api/notes", { title, folderId, body }),
-  saveNote: (id: number, input: { version: number; title?: string; folderId?: number | null; body?: string }) =>
-    request<Note>("PUT", `/api/notes/${id}`, input),
+  saveNote: (id: number, input: { version: number; title?: string; folderId?: number | null; body?: string }, keepalive = false) =>
+    request<Note>("PUT", `/api/notes/${id}`, input, undefined, keepalive),
   deleteNote: (id: number) => request<void>("DELETE", `/api/notes/${id}`),
   createFolder: (name: string, parentId: number | null) => request<TreeFolder>("POST", "/api/folders", { name, parentId }),
   updateFolder: (id: number, input: { name?: string; parentId?: number | null; position?: number }) => request<TreeFolder>("PATCH", `/api/folders/${id}`, input),

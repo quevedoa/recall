@@ -1,6 +1,7 @@
 import { dlog, renderDebug } from "./debug";
 import { api, ApiError, fileInRandomInfo, type KeywordHit, type Note, type QuickNote, type Status } from "./api";
 import { createEditor, isDesktop, openExternal, type Editor, type LinkSuggestion } from "./editor";
+import { mergeNoteBody } from "./note-merge";
 import { setupIndenting } from "./indent";
 import { $, act, errorText, h, icon, notice, type Child } from "./ui";
 import { configureTasks, loadTasks, openTaskCount, redrawTasks, renderTasks } from "./tasks";
@@ -10,13 +11,27 @@ import { fuzzyFilter } from "../shared/fuzzy";
 import { findFolderByPath, folderChain, folderPath, linkTextFor, notePath, RANDOM_INFO_FOLDER, resolveLink, splitNotePath, type Tree, type TreeFolder } from "../shared/paths";
 
 
+type NoteText = Pick<Note, "body" | "title">;
+
+interface NoteDraft {
+  base: NoteText;
+  local: NoteText;
+  sent: NoteText | null;
+}
+
 interface OpenNote {
   note: Note;
   editor: Editor;
-  dirty: boolean;
+  draftTitle: string | null;
+  sent: NoteText | null;
+  conflict: Note | null;
   saving: Promise<void> | null;
+  refetching: Promise<void> | null;
   timer: number | undefined;
+  isComposing(): boolean;
   setStatus(text: string): void;
+  showConflict(on: boolean): void;
+  syncTitle(): void;
   refresh(): void;
 }
 
@@ -78,6 +93,7 @@ let rerendering = false;
 let dropMark: { el: Element; cls: string } | null = null;
 
 let current: OpenNote | null = null;
+const noteDrafts = new Map<number, NoteDraft>();
 let askController: AbortController | null = null;
 let searchController: AbortController | null = null;
 
@@ -593,10 +609,8 @@ function nameInput(label: string, original: string, commit: (name: string) => Pr
 async function renameNote(id: number, title: string) {
   const c = current;
   if (c && c.note.id === id) {
-    await flush(c);
-    c.note = await api.saveNote(id, { version: c.note.version, title });
+    await saveNoteDetails(c, { title });
     c.setStatus("Renamed");
-    c.refresh();
   } else {
     const n = await api.note(id);
     await api.saveNote(id, { version: n.version, title });
@@ -683,9 +697,7 @@ async function moveNoteTo(id: number, folderId: number | null) {
   const c = current;
   try {
     if (c && c.note.id === id) {
-      await flush(c);
-      c.note = await api.saveNote(id, { version: c.note.version, folderId });
-      c.refresh();
+      await saveNoteDetails(c, { folderId });
     } else {
       const n = await api.note(id);
       await api.saveNote(id, { version: n.version, folderId });
@@ -924,15 +936,11 @@ async function createNamedNote(folderId: number | null, title: string) {
 }
 
 async function deleteNote(id: number) {
-  const c = current;
-  if (c && c.note.id === id) {
-    window.clearTimeout(c.timer);
-    c.dirty = false;
-  }
   await api.deleteNote(id);
+  storeDraft(id, null);
   state.panel = null;
-  if (c && c.note.id === id) {
-    await leaveNote();
+  if (current?.note.id === id) {
+    closeNote(current);
     await loadTree();
     location.hash = "#/";
   } else {
@@ -990,65 +998,236 @@ async function deleteFolder(f: TreeFolder, force: boolean) {
 
 async function afterStructureChange() {
   await loadTree();
-  if (current && !current.dirty) await reloadCurrent();
+  await reloadCurrent();
 }
 
-async function reloadCurrent() {
-  const c = current;
-  if (!c || c.dirty || c.saving) return;
+function noteText(note: Note): NoteText {
+  return { body: note.body.replace(/\r\n?/g, "\n"), title: note.title };
+}
+
+function editorText(c: OpenNote): NoteText {
+  return { body: c.editor.get(), title: c.draftTitle?.trim() || c.note.title };
+}
+
+function sameText(a: NoteText, b: NoteText): boolean {
+  return a.body === b.body && a.title === b.title;
+}
+
+function draftKey(id: number): string {
+  return `recall.noteDraft.${id}`;
+}
+
+function readDraft(id: number): NoteDraft | null {
   try {
-    const fresh = await api.note(c.note.id);
-    if (current !== c || c.dirty) return;
-    if (fresh.version !== c.note.version || fresh.path !== c.note.path) {
-      c.note = fresh;
-      if (c.editor.get() !== fresh.body) c.editor.set(fresh.body);
-      c.refresh();
-    }
-  } catch (e) {
-    if (e instanceof ApiError && e.status === 404) location.hash = "#/";
+    return noteDrafts.get(id) ?? JSON.parse(sessionStorage.getItem(draftKey(id)) ?? "null");
+  } catch {
+    return null;
   }
 }
 
-async function flush(c: OpenNote | null = current): Promise<void> {
+function storeDraft(id: number, draft: NoteDraft | null) {
+  if (draft) noteDrafts.set(id, draft);
+  else noteDrafts.delete(id);
+  try {
+    if (draft) sessionStorage.setItem(draftKey(id), JSON.stringify(draft));
+    else sessionStorage.removeItem(draftKey(id));
+  } catch {
+    // Keep the draft in memory if session storage is unavailable or full.
+  }
+}
+
+function rememberDraft(c: OpenNote) {
+  const base = noteText(c.note);
+  const local = editorText(c);
+  storeDraft(c.note.id, c.sent || !sameText(base, local) ? { base, local, sent: c.sent } : null);
+}
+
+function useNote(c: OpenNote, note: Note, local: NoteText = noteText(note)) {
+  c.note = note;
+  c.conflict = null;
+  if (local.title === note.title) c.draftTitle = null;
+  else if (local.title !== c.draftTitle?.trim()) c.draftTitle = local.title;
+  c.editor.set(local.body);
+  c.syncTitle();
+  c.showConflict(false);
+  c.refresh();
+  rememberDraft(c);
+}
+
+function showConflict(c: OpenNote, fresh: Note) {
+  window.clearTimeout(c.timer);
+  c.conflict = fresh;
+  c.showConflict(true);
+  c.setStatus("Unsaved");
+  rememberDraft(c);
+}
+
+function reconcileNote(c: OpenNote, fresh: Note, base = noteText(c.note)) {
+  const local = editorText(c);
+  const server = noteText(fresh);
+  const body = mergeNoteBody(base.body, local.body, server.body);
+  const title = local.title === base.title ? server.title : local.title;
+  const titleConflict = title !== server.title && server.title !== base.title;
+  if (body === null || titleConflict) {
+    showConflict(c, fresh);
+    return;
+  }
+  const merged = { body, title };
+  useNote(c, fresh, merged);
+  c.setStatus(sameText(merged, server) ? "" : "Unsaved");
+}
+
+function reloadCurrent(): Promise<void> | undefined {
+  const c = current;
+  if (!c) return;
+  if (c.refetching) return c.refetching;
+  c.refetching = (async () => {
+    try {
+      const fresh = await api.note(c.note.id);
+      while (c.saving) await c.saving;
+      if (current !== c || fresh.version < c.note.version || c.isComposing()) return;
+      if (c.conflict) {
+        if (fresh.version > c.conflict.version) showConflict(c, fresh);
+        return;
+      }
+      if (fresh.version !== c.note.version || fresh.path !== c.note.path || !sameText(noteText(fresh), noteText(c.note))) {
+        reconcileNote(c, fresh);
+      } else {
+        c.note = fresh;
+        c.refresh();
+      }
+      if (!c.conflict && !sameText(editorText(c), noteText(c.note))) scheduleSave(c);
+    } catch (e) {
+      if (current !== c || !(e instanceof ApiError) || e.status !== 404) return;
+      if (c.saving || c.conflict || c.isComposing() || !sameText(editorText(c), noteText(c.note))) {
+        c.setStatus("Save failed: the note was deleted elsewhere");
+      } else {
+        location.hash = "#/";
+      }
+    }
+  })().finally(() => { c.refetching = null; });
+  return c.refetching;
+}
+
+function scheduleSave(c: OpenNote) {
+  window.clearTimeout(c.timer);
+  if (!c.conflict) c.timer = window.setTimeout(() => flush(c), 1000);
+}
+
+function conflictNote(e: unknown): Note | undefined {
+  if (e instanceof ApiError && e.code === "version_conflict") return e.details?.note;
+}
+
+async function saveDraft(c: OpenNote, overwrite: Note | null, keepalive: boolean) {
+  // Always take the newest editor text after a response, including input typed during the request.
+  while (current === c && !c.isComposing() && (!c.conflict || overwrite)) {
+    const from = overwrite ?? c.note;
+    const base = noteText(from);
+    const before = editorText(c);
+    const local = { ...before };
+    if (overwrite && before.title === c.note.title) local.title = from.title;
+    if (sameText(base, local)) {
+      if (overwrite) {
+        useNote(c, from, local);
+        c.setStatus("");
+      }
+      return;
+    }
+    c.sent = local;
+    rememberDraft(c);
+    c.setStatus("Saving…");
+    try {
+      const saved = await api.saveNote(c.note.id, {
+        version: from.version,
+        body: local.body === base.body ? undefined : local.body,
+        title: local.title && local.title !== base.title ? local.title : undefined,
+      }, keepalive);
+      if (current !== c) return;
+      c.sent = null;
+      // Saving a rename can also rewrite links that point back to this note.
+      c.note = { ...saved, ...before };
+      if (c.isComposing() && !sameText(local, noteText(saved))) {
+        rememberDraft(c);
+        return;
+      }
+      c.conflict = null;
+      reconcileNote(c, saved, before);
+      if (!c.conflict && sameText(editorText(c), noteText(saved))) c.setStatus("Saved");
+      if (saved.title !== from.title) void loadTree().catch(() => {});
+      overwrite = null;
+    } catch (e) {
+      if (current !== c) return;
+      c.sent = null;
+      rememberDraft(c);
+      const fresh = conflictNote(e);
+      if (!fresh) {
+        c.setStatus(`Save failed: ${errorText(e)}`);
+        return;
+      }
+      // An overwrite is authorized only for the revision shown when the button was clicked.
+      if (overwrite) {
+        showConflict(c, fresh);
+        return;
+      }
+      if (c.isComposing()) return; // The composition-end handler refetches before saving again.
+      reconcileNote(c, fresh);
+    }
+  }
+}
+
+async function flush(c: OpenNote | null = current, overwrite = false, keepalive = false): Promise<void> {
   if (!c) return;
   window.clearTimeout(c.timer);
-  if (c.saving) await c.saving;
-  if (!c.dirty) return;
-  c.dirty = false;
-  const body = c.editor.get();
-  c.setStatus("Saving…");
-  c.saving = api
-    .saveNote(c.note.id, { version: c.note.version, body })
-    .then((n) => {
-      c.note = n;
-      c.setStatus(c.dirty ? "Unsaved" : "Saved");
-      c.refresh();
-    })
-    .catch((e) => {
-      if (e instanceof ApiError && e.code === "version_conflict") {
-        c.note = e.details.note;
-        c.dirty = false;
-        c.editor.set(c.note.body);
-        c.setStatus("This note changed elsewhere; reloaded the newer version");
-        c.refresh();
-      } else {
-        c.dirty = true;
-        c.setStatus(`Save failed: ${e.message}`);
-      }
-    })
-    .finally(() => {
-      c.saving = null;
-    });
-  await c.saving;
-  if (c.dirty) await flush(c);
+  if (c.saving) {
+    await c.saving;
+    return;
+  }
+  if (current !== c || (c.conflict && !overwrite)) return;
+  c.saving = saveDraft(c, overwrite ? c.conflict : null, keepalive);
+  try {
+    await c.saving;
+  } finally {
+    c.saving = null;
+  }
+}
+
+async function saveNoteDetails(c: OpenNote, changes: { title?: string; folderId?: number | null }) {
+  await flush(c);
+  while (c.saving) await c.saving;
+  if (current !== c || c.conflict) throw new Error("Resolve the unsaved edits first");
+  const job = (async () => {
+    try {
+      const n = await api.saveNote(c.note.id, { version: c.note.version, ...changes });
+      if (current !== c) return;
+      if (!c.isComposing()) reconcileNote(c, n);
+    } catch (e) {
+      const fresh = conflictNote(e);
+      if (current === c && fresh && !c.isComposing()) reconcileNote(c, fresh);
+      throw e;
+    }
+  })();
+  c.saving = job.catch(() => {});
+  try {
+    await job;
+  } finally {
+    c.saving = null;
+    if (current === c && !sameText(editorText(c), noteText(c.note))) scheduleSave(c);
+  }
+}
+
+function closeNote(c: OpenNote) {
+  window.clearTimeout(c.timer);
+  c.editor.destroy();
+  current = null;
 }
 
 async function leaveNote() {
   const c = current;
   if (!c) return;
   await flush(c);
-  c.editor.destroy();
-  current = null;
+  if (current !== c) return;
+  rememberDraft(c);
+  closeNote(c);
 }
 
 /* ───────── views ───────── */
@@ -1082,9 +1261,13 @@ async function renderNote(id: number) {
   try {
     note = await api.note(id);
   } catch (e) {
+    const r = route();
+    if (r.view !== "note" || r.id !== id) return;
     setView([h("div", { class: "bar" }, backLink()), h("div", { class: "doc" }, h("div", { class: "page" }, h("p", { class: "muted" }, e instanceof Error ? e.message : "Could not load note")))]);
     return;
   }
+  const r = route();
+  if (r.view !== "note" || r.id !== id || current?.note.id === id) return;
   if (note.kind === "quick") {
     location.hash = "#/inbox";
     return;
@@ -1093,6 +1276,9 @@ async function renderNote(id: number) {
   // A note just made by "New note" shows an empty title (it's saved as "Unknown" until named).
   let fresh = freshNoteId === note.id;
   freshNoteId = null;
+  const draft = readDraft(id);
+  const server = noteText(note);
+  const base = draft?.sent && sameText(draft.sent, server) ? draft.sent : draft?.base ?? server;
   const shownTitle = () => (fresh ? "" : (c.note.title ?? ""));
   const title = h("input", { class: "title", value: fresh ? "" : (note.title ?? ""), placeholder: UNTITLED, "aria-label": "Title", spellcheck: "false" });
   const saveStatus = h("span", { class: "save-status" });
@@ -1101,32 +1287,55 @@ async function renderNote(id: number) {
   const editorHost = h("div", { class: "editor-host" });
   const backlinks = h("section", { class: "backlinks" });
   const back = backLink();
+  let titleComposing = false;
+  const reload = () => {
+    if (!c.conflict || c.saving || c.isComposing()) return;
+    useNote(c, c.conflict);
+    c.setStatus("");
+    void reloadCurrent();
+  };
+  const reloadBtn = h("button", { type: "button", class: "link", onclick: reload }, "Reload");
+  const overwriteBtn = h("button", { type: "button", class: "primary", onclick: () => flush(c, true) }, "Keep mine (overwrite)");
+  const conflict = h("div", { class: "bar-panel", hidden: true }, h(
+    "div", { class: "filing" },
+    h("div", { role: "status" }, "This note changed elsewhere. Your edits are still here."),
+    h("div", { class: "confirm-row" }, reloadBtn, overwriteBtn),
+  ));
 
   const c: OpenNote = {
-    note,
+    note: { ...note, ...base },
     editor: createEditor(
       editorHost,
-      note.body,
+      draft?.local.body ?? server.body,
       () => {
-        c.dirty = true;
         c.setStatus("Unsaved");
-        window.clearTimeout(c.timer);
-        c.timer = window.setTimeout(() => flush(c), 1000);
+        rememberDraft(c);
+        scheduleSave(c);
       },
       { onWikiLink: openWikiLink, wikiHref, linkSuggestions, placeholder: "Start writing… link other notes with [[Title]]", editable: noteMode.editing },
     ),
-    dirty: false,
+    draftTitle: draft?.local.title ?? null,
+    sent: null,
+    conflict: null,
     saving: null,
+    refetching: null,
     timer: undefined,
+    isComposing: () => titleComposing || c.editor.composing,
     setStatus: (t) => {
+      reloadBtn.disabled = overwriteBtn.disabled = t === "Saving…";
       saveStatus.textContent = t;
       saveStatus.dataset.state = t === "Saved" || t === "Renamed" || t === "Moved" ? "ok" : t.startsWith("Save failed") ? "err" : t === "Unsaved" || t === "Saving…" ? "busy" : "info";
+    },
+    showConflict: (on) => { conflict.hidden = !on; },
+    syncTitle() {
+      if (c.note.title !== note.title) fresh = false;
+      const value = c.draftTitle ?? shownTitle();
+      if (!titleComposing && title.value !== value) title.value = value;
     },
     refresh() {
       const folder = folderPath(state.tree, c.note.folderId);
       crumbs.replaceChildren(folder ? `${folder.split("/").join(" / ")} / ` : "Top level / ", h("b", {}, c.note.title ?? ""));
       back.querySelector(".back-label")!.textContent = folder ? folder.split("/").pop()! : "Notes";
-      if (document.activeElement !== title) title.value = shownTitle();
       edited.textContent = `edited ${timeAgo(c.note.updatedAt)}`;
       const n = c.note.backlinks.length;
       linkCount.textContent = `${n} backlink${n === 1 ? "" : "s"}`;
@@ -1149,37 +1358,44 @@ async function renderNote(id: number) {
   };
   current = c;
 
-  const commitTitle = () =>
-    act(async () => {
-      const t = title.value.trim();
-      if (!t || t === c.note.title) {
-        title.value = shownTitle();
-        return;
-      }
-      await flush(c);
-      c.note = await api.saveNote(c.note.id, { version: c.note.version, title: t });
-      fresh = false;
-      c.setStatus("Renamed");
-      await loadTree();
-      c.refresh();
-    });
-  title.addEventListener("change", commitTitle);
-  title.addEventListener("keydown", (e) => e.key === "Enter" && title.blur());
+  title.addEventListener("input", () => {
+    c.draftTitle = title.value;
+    c.setStatus("Unsaved");
+    rememberDraft(c);
+  });
+  title.addEventListener("change", () => {
+    if (!c.saving && !c.conflict && editorText(c).title === c.note.title) {
+      c.draftTitle = null;
+      c.syncTitle();
+    }
+    void flush(c);
+  });
+  title.addEventListener("keydown", (e) => e.key === "Enter" && !e.isComposing && title.blur());
+  title.addEventListener("compositionstart", () => { titleComposing = true; });
+  const afterComposition = () => window.setTimeout(() => {
+    if (current === c) void reloadCurrent();
+  }, 100);
+  title.addEventListener("compositionend", () => {
+    titleComposing = false;
+    afterComposition();
+  });
+  editorHost.addEventListener("compositionend", afterComposition);
 
-  // Move and Delete open an inline panel under the bar instead of a browser dialog; clicking the same button again closes it.
+  // Note actions can open an inline panel under the bar. Clicking the same button again closes it.
   const panel = h("div", { class: "bar-panel" });
-  let panelKind: "move" | "delete" | null = null;
+  let panelKind: "move" | "delete" | "paste" | null = null;
   const closeBarPanel = () => {
     panelKind = null;
     panel.replaceChildren();
     moveBtn.classList.remove("on");
     deleteBtn.classList.remove("on");
+    pasteBtn.classList.remove("on");
   };
-  const openBarPanel = (kind: "move" | "delete", content: HTMLElement) => {
+  const openBarPanel = (kind: NonNullable<typeof panelKind>, content: HTMLElement) => {
     closeBarPanel();
     panelKind = kind;
     panel.replaceChildren(content);
-    (kind === "move" ? moveBtn : deleteBtn).classList.add("on");
+    ({ move: moveBtn, delete: deleteBtn, paste: pasteBtn })[kind].classList.add("on");
   };
 
   const move = () => {
@@ -1195,8 +1411,7 @@ async function renderNote(id: number) {
         onError: () => {},
         pick: async (folderId) => {
           if (folderId !== c.note.folderId) {
-            await flush(c);
-            c.note = await api.saveNote(c.note.id, { version: c.note.version, folderId });
+            await saveNoteDetails(c, { folderId });
             await loadTree();
             c.refresh();
             c.setStatus("Moved");
@@ -1218,25 +1433,69 @@ async function renderNote(id: number) {
       confirmPanel(
         `Delete "${c.note.title}"? This can't be undone.`,
         "Delete note",
-        async () => {
-          window.clearTimeout(c.timer);
-          c.dirty = false;
-          await api.deleteNote(c.note.id);
-          await leaveNote();
-          await loadTree();
-          location.hash = "#/";
-        },
+        () => deleteNote(c.note.id),
         closeBarPanel,
       ),
     );
     panel.querySelector<HTMLButtonElement>(".confirm-row .link")!.focus();
   };
+
+  const showPastePanel = () => {
+    const text = h("textarea", { rows: 3, placeholder: "Touch and hold here, then tap Paste", "aria-label": "Text to paste" });
+    const insert = h("button", { class: "primary", disabled: true }, "Insert text");
+    text.addEventListener("input", () => (insert.disabled = !text.value));
+    openBarPanel(
+      "paste",
+      h(
+        "form",
+        {
+          class: "filing note-paste-form",
+          onsubmit: (e: Event) => {
+            e.preventDefault();
+            if (!text.value) return;
+            closeBarPanel();
+            c.editor.paste(text.value);
+          },
+        },
+        text,
+        h("div", { class: "confirm-row" }, insert, h("button", { type: "button", class: "link", onclick: closeBarPanel }, "Cancel")),
+      ),
+    );
+    text.focus();
+  };
+  const pasteBtn = h(
+    "button",
+    {
+      class: "link note-paste",
+      type: "button",
+      title: "Paste into note",
+      "aria-label": "Paste into note",
+      onmousedown: (e: MouseEvent) => e.preventDefault(),
+      onclick: () => act(async () => {
+        if (panelKind === "paste") return closeBarPanel();
+        pasteBtn.disabled = true;
+        try {
+          const text = navigator.clipboard?.readText ? await navigator.clipboard.readText().catch(() => undefined) : undefined;
+          if (current !== c || !noteMode.editing) return;
+          if (text === undefined) return showPastePanel();
+          if (!text) return notice("The clipboard has no text to paste.");
+          closeBarPanel();
+          c.editor.paste(text);
+        } finally {
+          pasteBtn.disabled = false;
+        }
+      }),
+    },
+    icon("clipboard"), h("span", {}, "Paste"),
+  );
   // View mode: scroll and tap tasks or links without the cursor or keyboard appearing. The button names the mode it switches to.
   const modeBtn = h("button", { class: "link mode-btn" });
   const applyMode = () => {
     const editing = noteMode.editing;
     c.editor.setEditable(editing);
     title.readOnly = !editing;
+    pasteBtn.hidden = !editing;
+    if (!editing && panelKind === "paste") closeBarPanel();
     modeBtn.classList.toggle("on", !editing);
     modeBtn.title = editing ? "Switch to view mode (no accidental edits)" : "Switch to edit mode";
     modeBtn.setAttribute("aria-label", modeBtn.title);
@@ -1260,10 +1519,12 @@ async function renderNote(id: number) {
         crumbs,
         h("span", { class: "sp" }),
         saveStatus,
+        pasteBtn,
         modeBtn,
         moveBtn,
         deleteBtn,
       ),
+      conflict,
       panel,
       h(
         "div",
@@ -1280,12 +1541,17 @@ async function renderNote(id: number) {
     [backlinks],
   );
   c.refresh();
+  if (draft) {
+    c.syncTitle();
+    reconcileNote(c, note, base);
+    if (!c.conflict && !sameText(editorText(c), server)) scheduleSave(c);
+  }
   if (fresh && noteMode.editing) {
     title.focus();
     revealAboveKeyboard(title);
   }
   // Focusing shows the cursor line as raw markdown, so only do it when there is nothing to render yet.
-  else if (!note.body.trim() && noteMode.editing) c.editor.focus();
+  else if (!c.editor.get().trim() && noteMode.editing) c.editor.focus();
   document.getElementById("focus-proxy")?.remove();
 }
 
@@ -1927,26 +2193,17 @@ function openWikiLink(target: string) {
 }
 
 async function refreshAll() {
-  await Promise.all([loadTree(), loadInbox(), loadTasks(), loadReminders()]).catch(() => {});
-  await reloadCurrent();
+  await Promise.allSettled([loadTree().then(() => current?.refresh()), reloadCurrent(), loadInbox(), loadTasks(), loadReminders()]);
 }
 
 function setupRefetch() {
   window.addEventListener("focus", refreshAll);
   document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && refreshAll());
+  window.addEventListener("recall:foreground", refreshAll);
   window.setInterval(() => {
     if (state.status.triage && state.inbox.some((q) => q.status === "inbox" && !q.suggestion)) loadInbox().catch(() => {});
   }, 3000);
-  window.addEventListener("pagehide", () => {
-    const c = current;
-    if (!c?.dirty) return;
-    fetch(`/api/notes/${c.note.id}`, {
-      method: "PUT",
-      keepalive: true,
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ version: c.note.version, body: c.editor.get() }),
-    });
-  });
+  window.addEventListener("pagehide", () => void flush(current, false, true));
 }
 
 /**

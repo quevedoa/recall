@@ -136,6 +136,8 @@ final class WebShell: NSObject, ObservableObject {
                     log.info("New build on the server; reloading")
                     runningBuild = nil
                     webView.reloadFromOrigin()
+                } else {
+                    webView.evaluateJavaScript("window.dispatchEvent(new Event('recall:foreground'))", completionHandler: nil)
                 }
                 return
             } catch {

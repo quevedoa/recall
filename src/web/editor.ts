@@ -2,7 +2,7 @@ import { EditorView, basicSetup } from "codemirror";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { Decoration, ViewPlugin, WidgetType, keymap, placeholder, type DecorationSet, type ViewUpdate } from "@codemirror/view";
-import { Compartment, EditorState, Prec, StateEffect, StateField, type Range } from "@codemirror/state";
+import { Compartment, EditorState, Prec, StateEffect, StateField, Transaction, type Range } from "@codemirror/state";
 import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
 import type { SyntaxNode } from "@lezer/common";
 import { tags as t } from "@lezer/highlight";
@@ -12,7 +12,9 @@ import { renderMarkdown } from "../shared/markdown";
 export interface Editor {
   get(): string;
   set(text: string): void;
+  readonly composing: boolean;
   focus(): void;
+  paste(text: string): void;
   /** View mode (false) renders the note read-only: no cursor, no keyboard, but tasks and links still respond to taps. */
   setEditable(on: boolean): void;
   destroy(): void;
@@ -721,12 +723,31 @@ export function createEditor(parent: HTMLElement, doc: string, onChange: (text: 
   });
   return {
     get: () => view.state.doc.toString(),
+    get composing() { return view.composing; },
     set(text) {
+      const previous = view.state.doc.toString();
+      if (previous === text) return;
+      let from = 0;
+      while (from < Math.min(previous.length, text.length) && previous[from] === text[from]) from++;
+      let to = previous.length;
+      let end = text.length;
+      while (to > from && end > from && previous[to - 1] === text[end - 1]) {
+        to--;
+        end--;
+      }
       silent = true;
-      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
-      silent = false;
+      try {
+        view.dispatch({ changes: { from, to, insert: text.slice(from, end) }, annotations: Transaction.addToHistory.of(false) });
+      } finally {
+        silent = false;
+      }
     },
     focus: () => view.focus(),
+    paste(text) {
+      if (!text || view.state.readOnly) return;
+      view.dispatch(view.state.replaceSelection(text), { userEvent: "input.paste", scrollIntoView: true });
+      view.focus();
+    },
     setEditable(on) {
       if (!on) view.contentDOM.blur();
       view.dispatch({ effects: mode.reconfigure(editability(on)) });

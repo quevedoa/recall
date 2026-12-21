@@ -825,6 +825,36 @@ input.title::placeholder {
   min-height: 360px;
 }
 
+.bar .note-paste {
+  display: none;
+}
+
+.note-paste-form textarea {
+  display: block;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--bg2);
+  border-radius: 6px;
+  background: var(--bg0);
+  font-size: 16px;
+}
+
+@media (pointer: coarse), (max-width: 760px) {
+  .bar .note-paste {
+    display: inline-flex;
+    min-height: 44px;
+  }
+
+  .bar .note-paste.link span {
+    display: inline;
+  }
+
+  .editor-host .cm-content[contenteditable="true"] {
+    min-height: 360px;
+  }
+}
+
 /* rendered markdown (note preview, ask answers, quick notes) */
 
 .markdown > :first-child {
@@ -2898,6 +2928,15 @@ button.done-toggle:hover {
 
   .bar .back {
     display: inline-flex;
+  }
+
+  body[data-view="note"] .bar .back {
+    min-width: 0;
+  }
+
+  body[data-view="note"] .bar .back-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .bar .crumbs {
