@@ -44,6 +44,14 @@ describe("notes", () => {
     expect((await call("POST", "/api/notes", { title: "bad/title" })).status).toBe(400);
   });
 
+  it("lists versions in the tree when asked", async () => {
+    const { call } = setup();
+    const n = (await call("POST", "/api/notes", { title: "V" })).json;
+    await call("PUT", `/api/notes/${n.id}`, { version: 1, body: "one" });
+    const tree = (await call("GET", "/api/tree?versions=1")).json;
+    expect(tree.notes).toEqual([{ id: n.id, folderId: null, title: "V", version: 2, updatedAt: expect.any(Number) }]);
+  });
+
   it("rejects a save based on a stale version", async () => {
     const { call } = setup();
     const n = (await call("POST", "/api/notes", { title: "V" })).json;

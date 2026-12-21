@@ -90,7 +90,7 @@ export function createApp(ctx: AppContext, auth: AuthPolicy = tailnetOnly): Hono
 
   app.get("/api/status", (c) => c.json({ ask: llm.available, triage: llm.available, reminders: llm.available, embeddingModel: ctx.embedder.model }));
 
-  app.get("/api/tree", (c) => c.json(storage.getTree()));
+  app.get("/api/tree", (c) => c.json(c.req.query("versions") ? storage.getVersionedTree() : storage.getTree()));
 
   app.get("/api/notes", (c) => c.json(storage.getNotes(query(c, NoteIds).ids)));
   app.post("/api/notes", async (c) => c.json(storage.createNote(await body(c, CreateNote)), 201));

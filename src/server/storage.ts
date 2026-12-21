@@ -134,6 +134,17 @@ export class Storage {
     return { folders, notes };
   }
 
+  /** The tree with each note's version and last change, so a client can tell which of its copies are stale. */
+  getVersionedTree(): Tree {
+    const { folders } = this.getTree();
+    const notes = this.db
+      .prepare(
+        "SELECT id, folder_id AS folderId, title, version, updated_at AS updatedAt FROM notes WHERE kind = 'note' ORDER BY title COLLATE NOCASE",
+      )
+      .all() as TreeNote[];
+    return { folders, notes };
+  }
+
   getRecord(id: number): NoteRecord | undefined {
     return this.db.prepare("SELECT * FROM notes WHERE id = ?").get(id) as NoteRecord | undefined;
   }

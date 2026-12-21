@@ -9,6 +9,9 @@ export interface TreeNote {
   id: number;
   folderId: number | null;
   title: string;
+  /** Only in `/api/tree?versions=1`. */
+  version?: number;
+  updatedAt?: number;
 }
 
 export interface Tree {
